@@ -1,0 +1,41 @@
+name: Atualizar banco (Supabase)
+
+# Aplica supabase/instalacao_completa.sql (idempotente, não apaga dados) numa transação única e confere a versão.
+# Uso: Actions → "Atualizar banco" → Run workflow → confirmar = ATUALIZAR.
+# Requer o segredo SUPABASE_DB_URL (Supabase → Connect → Session pooler; contém a senha do banco — só como segredo).
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: 'Digite ATUALIZAR para aplicar o SQL no banco'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atualizar-banco
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    if: ${{ github.event.inputs.confirmar == 'ATUALIZAR' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conferir segredo e arquivo gerado
+        run: |
+          [ -n "$SUPABASE_DB_URL" ] || { echo "::error::Falta o segredo SUPABASE_DB_URL."; exit 1; }
+          python3 scripts/gerar_instalacao.py --check
+      - name: Instalar cliente PostgreSQL
+        run: command -v psql >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client >/dev/null)
+      - name: Aplicar SQL (transação única)
+        run: psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -1 -q -f supabase/instalacao_completa.sql
+      - name: Conferir versão e instalação
+        run: |
+          psql "$SUPABASE_DB_URL" -tA -v ON_ERROR_STOP=1 -c "select 'versao='||public.versao_schema()||' esperada='||public._versao_esperada()"
+          test "$(psql "$SUPABASE_DB_URL" -tA -c 'select public.versao_schema() = public._versao_esperada()')" = "t"
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/verificar_instalacao.sql | tail -40
