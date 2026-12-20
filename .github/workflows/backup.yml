@@ -1,0 +1,93 @@
+name: Backup diário do banco
+
+# Todo dia às 03:17 (Fortaleza): mantém o projeto do Supabase ativo e gera o backup cifrado (AES-256) do banco.
+# Em repositório PRIVADO guarda também uma cópia permanente por mês em Releases (dados pessoais: LGPD).
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      PG_VERSAO: ${{ vars.BACKUP_PG_VERSION }}
+      BACKUP_RELEASES: ${{ vars.BACKUP_RELEASES }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Manter o Supabase ativo
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then echo "::warning::SUPABASE_URL/SUPABASE_ANON_KEY ausentes."; exit 0; fi
+          curl -fsS -X POST "$SUPABASE_URL/rest/v1/rpc/ping" -H "apikey: $SUPABASE_ANON_KEY" -H "Content-Type: application/json" -d '{}' -o /dev/null \
+            && echo "Supabase respondeu." || echo "::warning::O Supabase não respondeu (projeto pausado?). Reative em supabase.com."
+
+      - name: Manter as rotinas agendadas ativas
+        run: |
+          privado="$(gh api "repos/${{ github.repository }}" --jq .private 2>/dev/null || echo true)"
+          echo "PRIVADO=$privado" >> "$GITHUB_ENV"
+          [ "$privado" = "true" ] && exit 0
+          for f in backup.yml notificacoes.yml; do gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$f/enable" >/dev/null 2>&1 && echo "ok: $f" || true; done
+
+      - name: Conferir configuração
+        id: cfg
+        run: |
+          faltam=""
+          for s in SUPABASE_DB_URL BACKUP_PASSPHRASE; do [ -z "${!s}" ] && faltam="$faltam $s"; done
+          if [ "$PRIVADO" = "true" ] || [ -n "$SUPABASE_DB_URL$BACKUP_PASSPHRASE" ]; then
+            if [ -n "$faltam" ]; then echo "::error::Backup NÃO executado: falta(m) o(s) segredo(s)$faltam."; exit 1; fi
+          fi
+          if [ -z "$SUPABASE_DB_URL" ]; then echo "::warning::Backup NÃO executado neste repositório (sem segredos)."; echo "banco=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "banco=true" >> "$GITHUB_OUTPUT"
+          echo "mes=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+          echo "releases=${BACKUP_RELEASES:-$PRIVADO}" >> "$GITHUB_OUTPUT"
+
+      - name: Instalar pg_dump da versão do banco
+        if: steps.cfg.outputs.banco == 'true'
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          command -v psql >/dev/null || sudo apt-get install -y -qq postgresql-client >/dev/null
+          servidor="$(psql "$SUPABASE_DB_URL" -tAc "select current_setting('server_version_num')::int / 10000")"
+          v="${PG_VERSAO:-$servidor}"; [ "$v" -lt "$servidor" ] && v="$servidor"
+          sudo apt-get install -y -qq "postgresql-client-$v" >/dev/null
+          echo "/usr/lib/postgresql/$v/bin" >> "$GITHUB_PATH"
+
+      - name: Backup do banco
+        if: steps.cfg.outputs.banco == 'true'
+        run: |
+          bash scripts/backup_pg.sh backups
+          mv backups/controle-guias-*.dump.gpg "backups/banco-$(date -u +%Y%m%d-%H%M).dump.gpg"
+
+      - name: Guardar como artefato
+        if: steps.cfg.outputs.banco == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-${{ github.run_number }}
+          path: backups/
+          retention-days: ${{ vars.BACKUP_RETENCAO_DIAS || 30 }}
+          if-no-files-found: error
+
+      - name: Cópia permanente do mês (Release)
+        if: steps.cfg.outputs.banco == 'true' && steps.cfg.outputs.releases == 'true'
+        run: |
+          tag="backup-${{ steps.cfg.outputs.mes }}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Backup $tag" --latest=false --notes "Backup cifrado (AES-256): último backup do mês."
+          cp backups/banco-*.dump.gpg "backups/banco-${{ steps.cfg.outputs.mes }}.dump.gpg"
+          gh release upload "$tag" "backups/banco-${{ steps.cfg.outputs.mes }}.dump.gpg" --clobber

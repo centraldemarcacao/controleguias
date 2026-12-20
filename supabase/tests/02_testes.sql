@@ -1,0 +1,328 @@
+-- Testes de regra de negócio e segurança (RLS, custódia, imutabilidade). Rodam sob o papel `authenticated`, como no Supabase.
+\set ON_ERROR_STOP on
+\set QUIET on
+create schema if not exists t;
+
+create or replace function t.como(p_email text, p_sql text, p_aal text default 'aal1') returns text language plpgsql as $$
+declare v_res text; v_uid uuid;
+begin
+  select id into v_uid from auth.users where email = p_email;
+  perform set_config('request.jwt.claim.sub', coalesce(v_uid::text, ''), true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'aal', p_aal)::text, true);
+  execute 'set local role ' || case when p_email = 'anon' then 'anon' else 'authenticated' end;
+  begin execute p_sql into v_res; exception when others then v_res := 'ERRO: ' || sqlerrm; end;
+  reset role;
+  return v_res;
+end $$;
+create or replace function t.afirma(p_nome text, p_ok boolean, p_detalhe text default '') returns void language plpgsql as $$
+begin
+  if p_ok then raise notice 'ok   - %', p_nome; else raise exception 'FALHOU - %  [%]', p_nome, p_detalhe; end if;
+end $$;
+-- chama uma RPC e devolve jsonb (levanta se vier erro)
+create or replace function t.j(p_email text, p_call text) returns jsonb language plpgsql as $$
+declare r text := t.como(p_email, 'select (' || p_call || ')::text');
+begin
+  if r like 'ERRO:%' then raise exception 'chamada falhou (% / %): %', p_email, p_call, r; end if;
+  return r::jsonb;
+end $$;
+create or replace function t.e(p_email text, p_call text) returns text language sql as $$ select t.como(p_email, 'select (' || p_call || ')::text') $$;
+
+insert into auth.users (email) values ('central@x'), ('fat@x'), ('recep@x'), ('recep2@x'), ('quimio@x'), ('quimio2@x'), ('gestor@x'), ('admin@x'), ('semperfil@x');
+select public.admin_cadastrar_perfil('central@x', 'Carla Central', 'central_guias', 'CENTRAL', '1111');
+select public.admin_cadastrar_perfil('fat@x', 'Fábio Faturamento', 'central_guias', 'FATURAMENTO', '1212');
+select public.admin_cadastrar_perfil('recep@x', 'Rita Recepção', 'recepcao', 'RECEPCAO', '2222');
+select public.admin_cadastrar_perfil('recep2@x', 'Rosa Recepção', 'recepcao', 'RECEPCAO', '2323');
+select public.admin_cadastrar_perfil('quimio@x', 'Quirino Quimio', 'quimio', 'QUIMIO', '3333');
+select public.admin_cadastrar_perfil('quimio2@x', 'Quitéria Quimio', 'quimio', 'QUIMIO', '3434');
+select public.admin_cadastrar_perfil('gestor@x', 'Gil Gestor', 'gestor', null, '5555');
+select public.admin_cadastrar_perfil('admin@x', 'Ada Admin', 'admin', null, '6666');
+
+do $$
+declare j jsonb; r text; g1 bigint; g2 bigint; g3 bigint; g4 bigint; i int; v_val text := (current_date + 30)::text; n int; v_notas text; v_fila jsonb; v_mov bigint; v_t1 int;
+begin
+  -- ============ 1. cadastro e LGPD ============
+  r := t.e('recep@x', $q$public.guia_criar('G-001','MSA 004821','consultation','SUS')$q$);
+  perform t.afirma('recepção não abre guia', r like 'ERRO:%Seu perfil%', r);
+  r := t.e('fat@x', $q$public.guia_criar('G-001','MSA 004821','consultation','SUS')$q$);
+  perform t.afirma('faturamento não abre guia (só a Central)', r like 'ERRO:%Central%', r);
+  r := t.e('central@x', $q$public.guia_criar('G-001','Maria Souza Almeida','consultation','SUS')$q$);
+  perform t.afirma('nome completo rejeitado', r like 'ERRO:%INICIAIS%', r);
+  r := t.e('central@x', $q$public.guia_criar('G-001','JOSE 12345678901','consultation','SUS')$q$);
+  perform t.afirma('CPF rejeitado', r like 'ERRO:%CPF%', r);
+  r := t.e('central@x', $q$public.guia_criar('G-001','MSA 004821','treatment','SUS')$q$);
+  perform t.afirma('tratamento exige total de sessões', r like 'ERRO:%total de sessões%', r);
+  r := t.e('central@x', $q$public.guia_criar('G-001','MSA 004821','consultation','convenio')$q$);
+  perform t.afirma('convênio exige nome', r like 'ERRO:%convênio%', r);
+  j := t.j('central@x', format($q$public.guia_criar('Q-100','JPS 771234','treatment','convenio','Unimed',%L::date,3)$q$, v_val));
+  g1 := (j -> 'guia' ->> 'id')::bigint;
+  perform t.afirma('tratamento criado na Central com saldo', j -> 'guia' ->> 'current_status' = 'na_central' and j -> 'guia' ->> 'sector_code' = 'CENTRAL' and j -> 'guia' ->> 'remaining_sessions' = '3', j::text);
+  perform t.afirma('máscara do paciente nas telas', j -> 'guia' ->> 'patient_mask' = 'JPS •••234', j::text);
+  perform t.afirma('código da pasta com 8 caracteres', (j -> 'guia' ->> 'folder_code') ~ '^[A-Z2-9]{8}$', j::text);
+  j := t.j('central@x', $q$public.guia_criar('C-200','AB 55501','consultation','SUS')$q$);
+  g2 := (j -> 'guia' ->> 'id')::bigint;
+  r := t.e('central@x', $q$public.guia_criar('c-200','AB 55501','consultation','SUS')$q$);
+  perform t.afirma('número duplicado (sem diferenciar caixa)', r like 'ERRO:%Já existe%', r);
+  r := t.como('recep@x', 'select patient_ref from public.guides limit 1');
+  perform t.afirma('cliente NÃO lê patient_ref (privilégio por coluna)', r like 'ERRO:%permission denied%', r);
+  r := t.como('recep@x', 'select count(*) from public.guides');
+  perform t.afirma('recepção lista guias', r = '2', r);
+  r := t.como('semperfil@x', 'select count(*) from public.guides');
+  perform t.afirma('usuário sem perfil não vê guias (RLS)', r = '0', r);
+  r := t.como('anon', 'select count(*) from public.guides');
+  perform t.afirma('anon sem acesso às tabelas', r like 'ERRO:%', r);
+  r := t.e('anon', 'public.guias_custodia()');
+  perform t.afirma('anon não executa RPC', r like 'ERRO:%permission denied%', r);
+  r := t.como('central@x', 'update public.guides set current_holder_name = ''X'' where id = ' || g1);
+  perform t.afirma('cliente não escreve direto na tabela', r like 'ERRO:%permission denied%', r);
+  r := t.e('recep@x', 'public.guias_custodia()');
+  perform t.afirma('lista da recepção sem dados do paciente', r not like '%771234%' and r not like '%55501%' and r like '%JPS •••234%', left(r, 200));
+
+  -- ============ 2. transferência: dono único, entrega e recebimento ============
+  j := t.j('central@x', format('public.guia_despachar(%s, ''QUIMIO'')', g1));
+  perform t.afirma('despacho sem PIN é recusado', (j ->> 'ok') = 'false' and j ->> 'erro' like '%PIN%', j::text);
+  j := t.j('central@x', format('public.guia_despachar(%s, ''QUIMIO'', ''9999'')', g1));
+  perform t.afirma('PIN errado é recusado', (j ->> 'ok') = 'false' and j ->> 'erro' = 'PIN inválido.', j::text);
+  r := t.e('central@x', format('public.guia_despachar(%s, ''QUIMIO'', ''1111'')', g2));
+  perform t.afirma('guia de consulta não vai à Quimio (fluxo)', r like 'ERRO:%Fluxo não permitido%', r);
+  j := t.j('central@x', format('public.guia_despachar(%s, ''QUIMIO'', ''1111'')', g1));
+  perform t.afirma('despacho: em trânsito, dono segue sendo quem entregou', j -> 'guia' ->> 'current_status' = 'em_transito'
+    and j -> 'guia' ->> 'sector_code' = 'CENTRAL' and j -> 'guia' ->> 'current_holder_name' = 'Carla Central' and j -> 'guia' ->> 'dispatch_to_code' = 'QUIMIO', j::text);
+  r := t.e('recep@x', format('public.guia_despachar(%s, ''CENTRAL'', ''2222'')', g1));
+  perform t.afirma('terceiro não despacha guia em trânsito', r like 'ERRO:%em trânsito%', r);
+  r := t.e('recep@x', format('public.guia_receber(%s, ''2222'')', g1));
+  perform t.afirma('setor errado não recebe', r like 'ERRO:%a caminho de%', r);
+  r := t.e('central@x', format('public.guia_receber(%s, ''1111'')', g1));
+  perform t.afirma('quem despachou não recebe', r like 'ERRO:%', r);
+  j := t.j('quimio@x', format('public.guia_receber(%s, ''0000'')', g1));
+  perform t.afirma('recebimento com PIN errado recusado', (j ->> 'ok') = 'false', j::text);
+  j := t.j('quimio@x', format('public.guia_receber(%s, ''3333'')', g1));
+  perform t.afirma('recebimento muda o dono e abre custódia de ciclo', j ->> 'acao' = 'receive' and j -> 'guia' ->> 'current_status' = 'em_tratamento'
+    and j -> 'guia' ->> 'sector_code' = 'QUIMIO' and j -> 'guia' ->> 'current_holder_name' = 'Quirino Quimio' and (j -> 'guia' ->> 'cycle_custody') = 'true', j::text);
+  select count(*) into n from public.guide_movements where guide_id = g1 and action = 'receive' and handed_over_by = 'Carla Central' and received_by = 'Quirino Quimio'
+    and from_sector_id = (select id from public.sectors where code = 'CENTRAL') and to_sector_id = (select id from public.sectors where code = 'QUIMIO') and signature_ref like 'pin:%';
+  perform t.afirma('movimentação traz entregou/recebeu/origem/destino/assinatura', n = 1, n::text);
+  r := t.e('central@x', format('public.guia_despachar(%s, ''RECEPCAO'', ''1111'')', g1));
+  perform t.afirma('quem não detém a guia não movimenta', r like 'ERRO:%está em Quimioterapia%', r);
+
+  -- ============ 3. quimioterapia: custódia de ciclo, check-in e baixa ============
+  r := t.e('recep@x', format('public.guia_registrar_sessao(%s)', g1));
+  perform t.afirma('recepção não baixa sessão', r like 'ERRO:%Seu perfil%', r);
+  j := t.j('quimio@x', format('public.guia_registrar_sessao(%s, ''checkin'')', g1));
+  perform t.afirma('check-in da sessão', j -> 'guia' ->> 'open_session_at' is not null, j::text);
+  r := t.e('quimio@x', format('public.guia_registrar_sessao(%s, ''checkin'')', g1));
+  perform t.afirma('check-in duplicado recusado', r like 'ERRO:%já tem check-in%', r);
+  r := t.e('quimio@x', format('public.guia_devolver(%s, ''CENTRAL'', ''3333'')', g1));
+  perform t.afirma('não devolve com sessão aberta', r like 'ERRO:%check-in aberto%', r);
+  j := t.j('quimio@x', format('public.guia_registrar_sessao(%s, ''baixa'')', g1));
+  perform t.afirma('baixa debita 1 e fecha o check-in', (j ->> 'saldo') = '2' and j -> 'guia' ->> 'open_session_at' is null and j -> 'guia' ->> 'current_status' = 'em_tratamento', j::text);
+  r := t.e('quimio@x', format('public.guia_registrar_sessao(%s, ''baixa'')', g1));
+  perform t.afirma('duplo clique na baixa é barrado', r like 'ERRO:%menos de 10 minutos%', r);
+  j := t.j('quimio@x', format('public.guia_registrar_sessao(%s, ''baixa'', null, null, true)', g1));
+  perform t.afirma('baixa confirmada (forçar)', (j ->> 'saldo') = '1', j::text);
+  select count(*) into n from public.guide_alerts where guide_id = g1 and kind = 'saldo_baixo' and resolved_at is null;
+  perform t.afirma('alerta de saldo baixo', n = 1, n::text);
+  j := t.j('quimio@x', format('public.guia_registrar_sessao(%s, ''baixa'', null, null, true)', g1));
+  perform t.afirma('saldo zerado vai para aguardando_retorno', (j ->> 'saldo') = '0' and j -> 'guia' ->> 'current_status' = 'aguardando_retorno', j::text);
+  select count(*) into n from public.guide_alerts where guide_id = g1 and kind = 'saldo_zerado' and resolved_at is null;
+  perform t.afirma('alerta automático de saldo zerado', n = 1, n::text);
+  r := t.e('quimio@x', format('public.guia_registrar_sessao(%s, ''baixa'', null, null, true)', g1));
+  perform t.afirma('sem saldo não há baixa', r like 'ERRO:%', r);
+  r := t.e('quimio@x', format('public.guia_despachar(%s, ''RECEPCAO'', ''3333'')', g1));
+  perform t.afirma('aguardando retorno só volta ao destino de retorno', r like 'ERRO:%aguarda retorno%', r);
+  j := t.j('quimio@x', format('public.guia_devolver(%s, ''CENTRAL'', ''3333'')', g1));
+  perform t.afirma('devolver p/ Central: em trânsito marcado como retorno', j -> 'guia' ->> 'current_status' = 'em_transito' and (j -> 'guia' ->> 'dispatch_is_return') = 'true', j::text);
+  j := t.j('central@x', format('public.guia_receber(%s, ''1111'')', g1));
+  perform t.afirma('Central confirma o retorno (return_confirm)', j ->> 'acao' = 'return_confirm' and j -> 'guia' ->> 'current_status' = 'na_central', j::text);
+  j := t.j('central@x', format('public.guia_fechar(%s, null, ''1111'')', g1));
+  perform t.afirma('Central fecha a guia', j -> 'guia' ->> 'current_status' = 'concluida', j::text);
+  select count(*) into n from public.guide_alerts where guide_id = g1 and resolved_at is null;
+  perform t.afirma('alertas da guia concluída encerram sozinhos', n = 0, n::text);
+  r := t.e('central@x', format('public.guia_despachar(%s, ''RECEPCAO'', ''1111'')', g1));
+  perform t.afirma('guia concluída não se move', r like 'ERRO:%concluída%', r);
+  select count(*), coalesce(sum(session_delta), 0) into n, v_t1 from public.guide_movements where guide_id = g1;
+  perform t.afirma('cadeia do ciclo: 10 movimentações e 3 sessões', n = 10 and v_t1 = 3, n || '/' || v_t1);
+  perform t.afirma('cadeia de hash da guia íntegra', (t.j('gestor@x', format('public.guia_detalhe(%s)', g1)) ->> 'cadeia_ok') = 'true');
+  r := t.e('quimio@x', format('public.guia_detalhe(%s)', g1));
+  perform t.afirma('linha do tempo completa sem dados do paciente', r like '%session_consume%' and r not like '%771234%', left(r, 120));
+
+  -- ============ 4. consulta: Central → Recepção → retorno → Faturamento ============
+  perform t.j('central@x', format('public.guia_despachar(%s, ''RECEPCAO'', ''1111'')', g2));
+  j := t.j('recep2@x', format('public.guia_receber(%s, ''2323'')', g2));
+  perform t.afirma('consulta recebida na Recepção', j -> 'guia' ->> 'current_status' = 'na_recepcao' and (j -> 'guia' ->> 'cycle_custody') = 'false', j::text);
+  perform t.j('recep2@x', format('public.guia_devolver(%s, ''CENTRAL'', ''2323'', ''atendida'')', g2));
+  r := t.e('recep@x', format('public.guia_receber(%s, ''2222'')', g2));
+  perform t.afirma('colega da Recepção não recebe retorno destinado à Central', r like 'ERRO:%a caminho de%', r);
+  j := t.j('recep2@x', format('public.guia_cancelar_despacho(%s, ''destino errado'', ''2323'')', g2));
+  perform t.afirma('despacho errado é cancelado antes do recebimento', j -> 'guia' ->> 'current_status' = 'na_recepcao' and j -> 'guia' ->> 'current_holder_name' = 'Rosa Recepção', j::text);
+  perform t.j('recep2@x', format('public.guia_devolver(%s, ''FATURAMENTO'', ''2323'')', g2));
+  j := t.j('fat@x', format('public.guia_receber(%s, ''1212'')', g2));
+  perform t.afirma('consulta chega ao Faturamento', j -> 'guia' ->> 'current_status' = 'no_faturamento' and j -> 'guia' ->> 'sector_code' = 'FATURAMENTO', j::text);
+  j := t.j('fat@x', format('public.guia_fechar(%s, null, ''1212'')', g2));
+  perform t.afirma('Faturamento conclui a consulta', j -> 'guia' ->> 'current_status' = 'concluida', j::text);
+
+  -- ============ 5. extravio, localização e pendência ============
+  g3 := (t.j('central@x', $q$public.guia_criar('X-300','XY 90001','consultation','particular')$q$) -> 'guia' ->> 'id')::bigint;
+  perform t.j('central@x', format('public.guia_despachar(%s, ''RECEPCAO'', ''1111'')', g3));
+  perform t.j('recep@x', format('public.guia_receber(%s, ''2222'')', g3));
+  r := t.e('recep@x', format('public.guia_reportar(%s, ''extravio'', ''x'')', g3));
+  perform t.afirma('extravio exige descrição', r like 'ERRO:%Descreva%', r);
+  j := t.j('recep@x', format('public.guia_reportar(%s, ''extravio'', ''Sumiu da bancada da recepção'')', g3));
+  perform t.afirma('extraviada_suspeita mantém o último responsável', j -> 'guia' ->> 'current_status' = 'extraviada_suspeita' and j -> 'guia' ->> 'current_holder_name' = 'Rita Recepção', j::text);
+  r := t.e('recep@x', format('public.guia_devolver(%s, ''CENTRAL'', ''2222'')', g3));
+  perform t.afirma('extraviada não se move', r like 'ERRO:%EXTRAVIADA%', r);
+  select count(*) into n from public.guide_alerts where guide_id = g3 and kind = 'extraviada_suspeita' and resolved_at is null and severity = 'critico';
+  perform t.afirma('alerta crítico de extravio', n = 1, n::text);
+  j := t.j('recep2@x', format('public.guia_localizar(%s, ''Achada na gaveta'', ''2323'')', g3));
+  perform t.afirma('localizada: quem achou vira o dono', j -> 'guia' ->> 'current_status' = 'na_recepcao' and j -> 'guia' ->> 'current_holder_name' = 'Rosa Recepção', j::text);
+  select count(*) into n from public.guide_movements where guide_id = g3 and action = 'mark_found' and handed_over_by = 'Rita Recepção' and received_by = 'Rosa Recepção';
+  perform t.afirma('mark_found registra último dono → quem achou', n = 1, n::text);
+  perform t.j('recep@x', format('public.guia_reportar(%s, ''pendencia'', ''Falta carimbo do convênio'')', g3));
+  select id into v_mov from public.guide_alerts where guide_id = g3 and kind = 'pendencia_manual' and resolved_at is null;
+  perform t.afirma('pendência manual vira alerta', v_mov is not null);
+  r := t.e('central@x', format('public.alerta_resolver(%s, ''ok'')', v_mov));
+  perform t.afirma('resolução exige explicação', r like 'ERRO:%', r);
+  j := t.j('central@x', format('public.alerta_resolver(%s, ''Carimbo providenciado'')', v_mov));
+  perform t.afirma('pendência resolvida à mão', (j ->> 'ok') = 'true');
+
+  -- ============ 6. SLA, trânsito parado, fim de turno ============
+  update public.guides set last_moved_at = now() - interval '6 hours' where id = g3;
+  j := public._rotina_guias();
+  select count(*) into n from public.guide_alerts where guide_id = g3 and kind = 'sla_estourado' and resolved_at is null;
+  perform t.afirma('SLA da Recepção (4h) estourado gera alerta', n = 1 and not exists (select 1 from public.guide_alerts where guide_id = g3 and kind = 'parada_longa' and resolved_at is null), j::text);
+  update public.guides set last_moved_at = now() - interval '30 hours' where id = g3;
+  perform public._sync_alertas(g3);
+  select count(*) into n from public.guide_alerts where guide_id = g3 and kind = 'parada_longa' and resolved_at is null and severity = 'critico';
+  perform t.afirma('parada longa fora da Central vira crítica', n = 1, n::text);
+  g4 := (t.j('central@x', $q$public.guia_criar('T-400','ZZ 40004','treatment','SUS',null,null,5)$q$) -> 'guia' ->> 'id')::bigint;
+  perform t.j('central@x', format('public.guia_despachar(%s, ''QUIMIO'', ''1111'')', g4));
+  update public.guides set dispatched_at = now() - interval '5 hours', last_moved_at = now() - interval '5 hours' where id = g4;
+  perform public._sync_alertas(g4);
+  select count(*) into n from public.guide_alerts where guide_id = g4 and kind = 'transito_parado' and resolved_at is null;
+  perform t.afirma('trânsito parado alerta o DESTINO', n = 1 and (select s.code from public.guide_alerts a join public.sectors s on s.id = a.sector_id where a.guide_id = g4 and a.kind = 'transito_parado') = 'QUIMIO');
+  perform t.afirma('quimio vê o alerta do próprio destino', t.e('quimio@x', 'public.alertas_listar()') like '%T-400%');
+  perform t.afirma('recepção não vê alerta de outro setor', t.e('recep@x', 'public.alertas_listar()') not like '%T-400%');
+  perform t.afirma('gestor vê todos os alertas', t.e('gestor@x', 'public.alertas_listar()') like '%T-400%' and t.e('gestor@x', 'public.alertas_listar()') like '%X-300%');
+  update public.parametros set valor = to_char((now() at time zone 'America/Fortaleza') - interval '1 hour', 'HH24:MI') where chave = 'fim_turnos';
+  update public.guides set last_moved_at = now() - interval '3 hours' where id = g3;
+  perform public._sync_alertas(null);
+  select count(*) into n from public.guide_alerts where guide_id = g3 and kind = 'fim_turno_sem_retorno' and resolved_at is null;
+  perform t.afirma('guia fora da Central no fim do turno gera alerta', n = 1, n::text);
+  perform t.afirma('quando a causa some, o alerta de SLA encerra sozinho', (select count(*) from public.guide_alerts where guide_id = g3 and kind = 'sla_estourado' and resolved_at is null) = 0);
+
+  -- ============ 7. conciliação de fim de turno ============
+  v_fila := t.j('central@x', 'public.conciliacao_fila()') -> 'itens';
+  perform t.afirma('fila de conferência traz a guia parada e a em trânsito', jsonb_array_length(v_fila) = 2 and v_fila::text like '%X-300%' and v_fila::text like '%T-400%', v_fila::text);
+  perform t.afirma('fila mostra último recebedor', v_fila::text like '%Rosa Recepção%');
+  perform t.afirma('fila da recepção só do próprio setor', jsonb_array_length(t.j('recep@x', 'public.conciliacao_fila()') -> 'itens') = 1);
+  r := t.e('central@x', format($q$public.turno_fechar('[{"guide_id":%s,"resultado":"nao_localizada"}]'::jsonb, 'fim do turno', '9999')$q$, g3));
+  perform t.afirma('fechamento de turno exige PIN', r like '%PIN inválido%', r);
+  j := t.j('central@x', format($q$public.turno_fechar('[{"guide_id":%s,"resultado":"nao_localizada","nota":"Procurada em toda a recepção"},{"guide_id":%s,"resultado":"localizada"}]'::jsonb, 'fim do turno da tarde', '1111')$q$, g3, g4));
+  perform t.afirma('fechamento de turno concluído', (j ->> 'ok') = 'true' and (j ->> 'nao_localizadas') = '1' and (j ->> 'localizadas') = '1', j::text);
+  perform t.afirma('não localizada vira extraviada_suspeita', (select current_status from public.guides where id = g3) = 'extraviada_suspeita');
+  r := t.como('central@x', 'update public.turno_fechamentos set observacao = ''x''');
+  perform t.afirma('cliente não altera fechamento de turno', r like 'ERRO:%', r);
+  begin update public.turno_fechamentos set observacao = 'x'; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('fechamento de turno é imutável (até para o dono do banco)', r like 'Registro imutável%', r);
+  perform t.afirma('histórico de turnos', jsonb_array_length(t.j('gestor@x', 'public.turnos_listar()')) = 1);
+
+  -- ============ 8. imutabilidade e trilha ============
+  begin update public.guide_movements set notes = 'adulterada'; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('UPDATE em movimentação é bloqueado', r like 'Registro imutável%', r);
+  begin delete from public.guide_movements; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('DELETE físico de movimentação é bloqueado', r like 'Registro imutável%', r);
+  begin truncate public.guide_movements cascade; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('TRUNCATE de movimentação é bloqueado', r like 'Registro imutável%', r);
+  begin delete from public.guides where id = g1; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('DELETE de guia é bloqueado', r like 'Registro imutável%', r);
+  begin update public.auditoria set acao = 'x'; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('auditoria é imutável', r like 'Registro imutável%', r);
+  begin update public.guides set guide_number = 'OUTRO-1' where id = g4; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('número da guia é imutável', r like '%imutáveis%', r);
+  begin update public.guides set current_status = 'na_central' where id = g4; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('constraint impede "em trânsito" incoerente (dono único)', r like '%check%', r);
+  begin update public.guides set current_holder_name = '' where id = g4; r := 'permitiu'; exception when others then r := sqlerrm; end;
+  perform t.afirma('guia sem responsável é impossível', r like '%check%', r);
+  select id into v_mov from public.guide_movements where guide_id = g2 and action = 'receive' order by id limit 1;
+  select notes into v_notas from public.guide_movements where id = v_mov;
+  alter table public.guide_movements disable trigger trg_guide_movements_imutavel;
+  update public.guide_movements set notes = 'adulterada' where id = v_mov;
+  perform t.afirma('adulteração por fora é detectada pela cadeia de hash', (t.j('gestor@x', format('public.guia_detalhe(%s)', g2)) ->> 'cadeia_ok') = 'false');
+  update public.guide_movements set notes = v_notas where id = v_mov;
+  alter table public.guide_movements enable trigger trg_guide_movements_imutavel;
+  perform t.afirma('cadeia volta a conferir após restauração', (t.j('gestor@x', format('public.guia_detalhe(%s)', g2)) ->> 'cadeia_ok') = 'true');
+  perform t.afirma('auditoria global íntegra', (t.j('gestor@x', 'public.auditoria_verificar()') ->> 'ok') = 'true', t.e('gestor@x', 'public.auditoria_verificar()'));
+  r := t.e('recep@x', 'public.auditoria_verificar()');
+  perform t.afirma('recepção não verifica auditoria', r like 'ERRO:%', r);
+
+  -- ============ 9. perfis e painel ============
+  r := t.e('recep@x', 'public.painel_resumo()');
+  perform t.afirma('recepção não abre o painel do gestor', r like 'ERRO:%', r);
+  j := t.j('gestor@x', 'public.painel_resumo()');
+  perform t.afirma('painel do gestor: indicadores', (j ->> 'extraviadas') = '1' and (j ->> 'em_transito') = '1' and (j ->> 'ativas') = '2', j::text);
+  r := t.e('gestor@x', format('public.guia_despachar(%s, ''CENTRAL'', ''5555'')', g4));
+  perform t.afirma('gestor acompanha, não movimenta custódia', r like 'ERRO:%Seu perfil%', r);
+  j := t.j('gestor@x', format($q$public.guia_revelar_paciente(%s, 'conferência com a pasta')$q$, g1));
+  perform t.afirma('gestor revela a identificação (com motivo)', j ->> 'patient_ref' = 'JPS 771234', j::text);
+  perform t.afirma('revelação fica na auditoria', exists (select 1 from public.auditoria where acao = 'PACIENTE_REVELADO' and guide_id = g1));
+  r := t.e('recep@x', format($q$public.guia_revelar_paciente(%s, 'curiosidade')$q$, g1));
+  perform t.afirma('recepção não revela paciente', r like 'ERRO:%', r);
+  j := t.j('gestor@x', 'public.painel_produtividade(current_date - 1, current_date)');
+  perform t.afirma('produtividade por usuário e setor', jsonb_array_length(j -> 'por_usuario') >= 4 and jsonb_array_length(j -> 'por_setor') >= 3, left(j::text, 200));
+  j := t.j('gestor@x', 'public.painel_tempo_custodia(current_date - 1, current_date)');
+  perform t.afirma('tempo médio de custódia e de trânsito', jsonb_array_length(j -> 'custodia') >= 2 and jsonb_array_length(j -> 'transito') >= 1, left(j::text, 200));
+  j := t.j('gestor@x', 'public.painel_gargalos(30)');
+  perform t.afirma('gargalos: onde as guias travam', jsonb_array_length(j -> 'agora') = 4 and jsonb_array_length(j -> 'top_guias_paradas') >= 1, left(j::text, 200));
+  perform t.afirma('custódia por pessoa', jsonb_array_length(t.j('gestor@x', 'public.painel_custodia_por_pessoa()')) >= 1);
+  r := t.e('gestor@x', 'public.relatorio_movimentacoes(current_date - 1, current_date)');
+  perform t.afirma('relatório de movimentações sem identificação do paciente', r like '%session_consume%' and r not like '%771234%' and r not like '%90001%' and r like '%•••234%', left(r, 150));
+  r := t.e('central@x', 'public.painel_salvar_parametro(''inatividade_min'', ''20'')');
+  perform t.afirma('só admin altera parâmetros', r like 'ERRO:%', r);
+  perform t.afirma('admin altera parâmetro com validação', (t.j('admin@x', 'public.painel_salvar_parametro(''inatividade_min'', ''20'')') ->> 'ok') = 'true'
+    and t.e('admin@x', 'public.painel_salvar_parametro(''fim_turnos'', ''25:99'')') like 'ERRO:%');
+  perform t.afirma('gestor redefine PIN e força a troca', (t.j('gestor@x', format('public.painel_definir_pin(%L, ''4545'')', (select id from auth.users where email = 'quimio2@x'))) ->> 'ok') = 'true');
+  perform t.afirma('PIN trivial é recusado na troca', t.e('quimio2@x', 'public.trocar_pin(''4545'', ''1111'')') like 'ERRO:%menos óbvio%');
+  perform t.afirma('troca de PIN', (t.j('quimio2@x', 'public.trocar_pin(''4545'', ''7391'')') ->> 'ok') = 'true');
+  for i in 1..5 loop perform t.e('quimio2@x', 'public.trocar_pin(''0000'', ''7391'')'); end loop;
+  perform t.afirma('5 PINs errados bloqueiam temporariamente', t.e('quimio2@x', 'public.trocar_pin(''7391'', ''8265'')') like '%bloqueada%');
+  update public.perfis set pin_bloqueado_ate = null, pin_falhas = 0;
+
+  -- ============ 10. lote e etiquetas ============
+  select count(*) into n from public.guides;
+  j := t.j('central@x', $q$public.guia_importar('[
+      {"guide_number":"L-1","patient_ref":"AA 10001","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-2","patient_ref":"Joana da Silva","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-1","patient_ref":"AA 10002","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-3","patient_ref":"BB 10003","guide_type":"quimioterapia","payer_type":"Convênio","payer_name":"Bradesco","valid_until":"31/12/2099","total_sessions":"6"}]'::jsonb, true)$q$);
+  perform t.afirma('simulação de lote valida linha a linha', (j ->> 'validas') = '2' and (j ->> 'com_erro') = '2', j::text);
+  perform t.afirma('simulação não grava nada', (select count(*) from public.guides) = n);
+  j := t.j('central@x', $q$public.guia_importar('[{"guide_number":"L-1","patient_ref":"AA 10001","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-3","patient_ref":"BB 10003","guide_type":"tratamento","payer_type":"convenio","payer_name":"Bradesco","valid_until":"2099-12-31","total_sessions":6}]'::jsonb, false)$q$);
+  perform t.afirma('importação grava e devolve códigos de pasta', (j ->> 'validas') = '2' and (select count(*) from public.guides) = n + 2 and j::text like '%folder_code%', j::text);
+  j := t.j('central@x', format('public.guia_etiquetas(array[%s]::bigint[])', g4));
+  perform t.afirma('etiqueta: QR só com o código da pasta', j -> 0 ->> 'qr' like 'CG:%' and j::text not like '%40004%', j::text);
+  perform t.afirma('recepção não imprime etiquetas', t.e('recep@x', format('public.guia_etiquetas(array[%s]::bigint[])', g4)) like 'ERRO:%');
+  j := t.j('quimio@x', format($q$public.guia_buscar('CG:%s')$q$, (select folder_code from public.guides where id = g4)));
+  perform t.afirma('busca pelo QR da pasta', jsonb_array_length(j) = 1 and j -> 0 ->> 'guide_number' = 'T-400', j::text);
+  perform t.afirma('busca pelo número e pelo código mascarado', jsonb_array_length(t.j('quimio@x', $q$public.guia_buscar('t-400')$q$)) = 1 and jsonb_array_length(t.j('quimio@x', $q$public.guia_buscar('ZZ ••004')$q$)) = 1);
+
+  -- ============ 11. verificação em duas etapas ============
+  insert into auth.mfa_factors (user_id, status) select id, 'verified' from auth.users where email = 'gestor@x';
+  r := t.e('gestor@x', 'public.meu_perfil()');
+  perform t.afirma('com fator verificado, sessão aal1 não opera', r like 'ERRO:%', r);
+  r := t.como('gestor@x', 'select (public.meu_perfil())::text', 'aal2');
+  perform t.afirma('sessão aal2 opera', r like '%"papel": "gestor"%', r);
+  delete from auth.mfa_factors;
+
+  -- ============ 12. integração por e-mail ============
+  perform public.admin_definir_segredo_integracao('segredo-de-teste-com-mais-de-24-chars');
+  r := t.e('anon', $q$public.integracao_fila('errado')$q$);
+  perform t.afirma('integração recusa segredo errado', r like 'ERRO:%inválido%', r);
+  j := t.j('anon', $q$public.integracao_verificar('segredo-de-teste-com-mais-de-24-chars')$q$);
+  perform t.afirma('integração roda a rotina de alertas', j ? 'novos', j::text);
+  j := t.j('anon', $q$public.integracao_fila('segredo-de-teste-com-mais-de-24-chars')$q$);
+  perform t.afirma('fila de e-mails: assunto, destinatários, sem dados do paciente', jsonb_array_length(j) >= 1 and j -> 0 ->> 'assunto' like '%Controle de Guias%' and j::text not like '%771234%' and j::text not like '%90001%', left(j::text, 200));
+  perform t.e('anon', format($q$public.integracao_marcar('segredo-de-teste-com-mais-de-24-chars', %s, true)$q$, j -> 0 ->> 'id'));
+  perform t.afirma('e-mail marcado como enviado', (select email_status from public.guide_alerts where id = (j -> 0 ->> 'id')::bigint) = 'enviado');
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada());
+  raise notice 'TODOS OS TESTES PASSARAM';
+end $$;

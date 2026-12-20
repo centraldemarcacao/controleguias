@@ -1,0 +1,15 @@
+{
+  "name": "Controle de Guias",
+  "short_name": "Guias",
+  "description": "Custódia e rastreabilidade de guias físicas: Central de Guias, Recepção, Quimioterapia e Faturamento.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2f5f8",
+  "theme_color": "#0d3b66",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "assets/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icone-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

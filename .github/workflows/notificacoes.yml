@@ -1,0 +1,40 @@
+name: Avisos por e-mail (alertas de guias)
+
+# A cada 15 min (dias úteis, 08h–19h em Fortaleza) roda a verificação de alertas no banco e envia os e-mails pendentes por SMTP.
+# Alternativa/reserva: o pg_cron do Supabase já recalcula os alertas; este fluxo só ENVIA os e-mails.
+# Requer o segredo INTEGRACAO_SEGREDO (mesmo valor definido com admin_definir_segredo_integracao) e as credenciais SMTP.
+on:
+  schedule:
+    - cron: "*/15 11-22 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notificacoes
+  cancel-in-progress: false
+
+jobs:
+  avisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verificar alertas e enviar e-mails
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+          INTEGRACAO_SEGREDO: ${{ secrets.INTEGRACAO_SEGREDO }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT || '587' }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_FROM: ${{ vars.SMTP_FROM || secrets.SMTP_USER }}
+          SMTP_SSL: ${{ vars.SMTP_SSL || 'false' }}
+        run: |
+          if [ -z "$INTEGRACAO_SEGREDO" ] || [ -z "$SMTP_HOST" ]; then echo "::notice::E-mails não configurados (INTEGRACAO_SEGREDO/SMTP_*). Nada a fazer."; exit 0; fi
+          python3 scripts/enviar_notificacoes.py

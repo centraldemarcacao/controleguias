@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- CSP: só scripts/estilos do próprio site e conexões ao Supabase do projeto. __SUPABASE_ORIGIN__ é trocado no build (scripts/build_site.py). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self' __SUPABASE_ORIGIN__; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Controle de Guias</title>
+  <meta name="theme-color" content="#0d3b66">
+  <link rel="icon" href="assets/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <script src="icones.js"></script>
+  <script src="tema.js"></script>
+</head>
+<body>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<section id="view-config" class="centro" hidden>
+  <div class="cartao-login"><h1>Configuração pendente</h1>
+    <p>O arquivo <code>config.js</code> não foi encontrado ou está incompleto. Preencha <code>SUPABASE_URL</code> e <code>SUPABASE_ANON_KEY</code> (veja <code>config.example.js</code>).</p></div>
+</section>
+
+<section id="view-login" class="centro" hidden>
+  <form id="form-login" class="cartao-login" autocomplete="on">
+    <img class="logo" src="assets/icone-192.png" alt="">
+    <h1>Controle de Guias</h1>
+    <p class="dica" id="login-unidade"></p>
+    <label>E-mail<input id="login-email" type="email" autocomplete="username" required></label>
+    <label>Senha<input id="login-senha" type="password" autocomplete="current-password" required></label>
+    <p class="msg er" id="login-erro" role="alert" hidden></p>
+    <button class="btn" type="submit" id="login-entrar" data-ico="cadeado">Entrar</button>
+    <p><button type="button" class="btn sec mini" data-tema-btn></button></p>
+  </form>
+  <form id="form-mfa" class="cartao-login" hidden>
+    <h1>Verificação em duas etapas</h1>
+    <p>Digite o código de 6 dígitos do aplicativo autenticador.</p>
+    <label>Código<input id="mfa-codigo" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <p class="msg er" id="mfa-erro" role="alert" hidden></p>
+    <button class="btn" type="submit">Verificar</button>
+    <button class="btn sec" type="button" id="mfa-cancelar">Cancelar</button>
+  </form>
+</section>
+
+<section id="view-pin" class="centro" hidden>
+  <form id="form-pin" class="cartao-login">
+    <h1>Defina o seu PIN</h1>
+    <p>O PIN (4 a 6 dígitos) confirma cada entrega e recebimento de guia. É pessoal e não deve ser compartilhado.</p>
+    <label>PIN atual (o que a gestão lhe passou)<input id="pin-atual" type="password" inputmode="numeric" maxlength="6" autocomplete="off" required></label>
+    <label>Novo PIN<input id="pin-novo" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="off" required></label>
+    <label>Repita o novo PIN<input id="pin-novo2" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="off" required></label>
+    <p class="msg er" id="pin-erro" role="alert" hidden></p>
+    <button class="btn" type="submit">Salvar PIN</button>
+  </form>
+</section>
+
+<div id="view-app" hidden>
+  <header class="topo">
+    <span class="marca" data-ico="livro">Controle de Guias</span>
+    <span class="quem" id="quem"></span>
+    <button class="btn mini" id="btn-alertas" aria-label="Alertas"><span data-ico="sino"></span><span class="badge" id="badge-alertas" hidden>0</span></button>
+    <button class="btn mini" id="btn-menu" data-ico="usuario">Conta</button>
+  </header>
+  <nav class="nav" id="nav" aria-label="Seções"></nav>
+  <main id="main">
+    <section id="aba-operacao" hidden></section>
+    <section id="aba-painel" hidden></section>
+    <section id="aba-cadastro" hidden></section>
+    <section id="aba-fechamento" hidden></section>
+    <section id="aba-alertas" hidden></section>
+    <section id="aba-gestao" hidden></section>
+  </main>
+</div>
+
+<!-- confirmação de ação (receber, despachar, sessão, devolver, reportar...) -->
+<dialog id="dlg-acao" aria-labelledby="acao-titulo">
+  <form id="form-acao" method="dialog">
+    <h2 id="acao-titulo"></h2>
+    <div id="acao-resumo" class="msg"></div>
+    <div id="acao-campos"></div>
+    <fieldset id="acao-assin" hidden></fieldset>
+    <label id="acao-pin-wrap">PIN de <span id="acao-quem"></span><input id="acao-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+    <p class="msg er" id="acao-erro" role="alert" hidden></p>
+    <div class="rodape-dlg"><button type="button" class="btn sec" id="acao-cancelar">Cancelar</button><button type="submit" class="btn" id="acao-ok">Confirmar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-detalhe" class="largo" aria-labelledby="det-titulo">
+  <div id="det-corpo"></div>
+  <div class="rodape-dlg"><button class="btn sec" id="det-fechar">Fechar</button></div>
+</dialog>
+
+<dialog id="dlg-conta" aria-labelledby="conta-titulo">
+  <h2 id="conta-titulo">Minha conta</h2>
+  <div id="conta-corpo"></div>
+  <div class="rodape-dlg"><button class="btn sec" id="conta-fechar">Fechar</button></div>
+</dialog>
+
+<dialog id="dlg-avisos" aria-labelledby="avisos-titulo">
+  <h2 id="avisos-titulo">Avisos no aparelho</h2>
+  <p id="avisos-estado"></p>
+  <p class="msg er" id="avisos-erro" hidden></p>
+  <div class="rodape-dlg">
+    <button class="btn" id="avisos-ativar" hidden>Ativar avisos</button>
+    <button class="btn sec" id="avisos-desativar" hidden>Desativar</button>
+    <button class="btn sec" id="avisos-fechar">Fechar</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-scan" aria-label="Ler QR Code">
+  <video id="scan-video" playsinline muted></video>
+  <p class="dica" id="scan-msg"></p>
+  <div class="rodape-dlg"><button class="btn sec" id="scan-fechar">Fechar</button></div>
+</dialog>
+
+<div id="etiquetas" class="etiquetas"></div>
+
+<script src="config.js"></script>
+<script src="qr.js"></script>
+<script src="xlsx.js"></script>
+<script src="assinatura.js"></script>
+<script src="avisos.js"></script>
+<script src="app.js"></script>
+<script src="painel.js"></script>
+</body>
+</html>

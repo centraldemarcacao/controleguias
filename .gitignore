@@ -1,0 +1,6 @@
+dist/
+web/config.js
+backups/
+*.dump
+*.gpg
+__pycache__/
