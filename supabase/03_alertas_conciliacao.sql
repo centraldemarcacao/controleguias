@@ -141,7 +141,7 @@ begin
   return coalesce((select jsonb_agg(jsonb_build_object(
       'id', a.id, 'kind', a.kind, 'severity', a.severity, 'message', a.message, 'created_at', a.created_at,
       'sector_code', s.code, 'sector_name', s.name,
-      'guia', jsonb_build_object('id', g.id, 'guide_number', g.guide_number, 'patient_mask', g.patient_mask, 'guide_type', g.guide_type,
+      'guia', jsonb_build_object('id', g.id, 'guide_number', g.guide_number, 'patient_name', g.patient_name, 'guide_type', g.guide_type,
                                  'sector_code', g.sector_code, 'current_status', g.current_status, 'current_holder_name', g.current_holder_name,
                                  'horas_parada', g.horas_parada)
     ) order by case a.severity when 'critico' then 0 when 'atencao' then 1 else 2 end, a.created_at)
@@ -201,7 +201,7 @@ create trigger trg_turno_sem_truncate before truncate on public.turno_fechamento
 create or replace function public._fila_conciliacao(p_escopo bigint) returns jsonb
 language sql stable security definer set search_path = public as $$
   select coalesce(jsonb_agg(to_jsonb(x) order by x.prioridade, x.horas_parada desc), '[]'::jsonb) from (
-    select g.id as guide_id, g.guide_number, g.folder_code, g.patient_mask, g.guide_type, g.current_status, g.sector_code, g.sector_name,
+    select g.id as guide_id, g.guide_number, g.folder_code, g.patient_name, g.guide_type, g.current_status, g.sector_code, g.sector_name,
            g.current_holder_name as responsavel_atual, g.horas_parada, g.dispatch_to_name, g.dispatched_by_name,
            ur.received_by as ultimo_recebedor, ur.created_at as recebido_em,
            round((extract(epoch from (now() - ur.created_at)) / 3600.0)::numeric, 1) as horas_com_ultimo_recebedor,
@@ -223,7 +223,7 @@ language sql stable security definer set search_path = public as $$
        and (p_escopo is null or g.current_sector_id = p_escopo or g.dispatch_to_sector_id = p_escopo)
     union all
     -- na Central, mas marcada como extraviada ou aguardando ser localizada
-    select g.id, g.guide_number, g.folder_code, g.patient_mask, g.guide_type, g.current_status, g.sector_code, g.sector_name,
+    select g.id, g.guide_number, g.folder_code, g.patient_name, g.guide_type, g.current_status, g.sector_code, g.sector_name,
            g.current_holder_name, g.horas_parada, g.dispatch_to_name, g.dispatched_by_name, ur.received_by, ur.created_at,
            round((extract(epoch from (now() - ur.created_at)) / 3600.0)::numeric, 1), g.remaining_sessions, g.cycle_custody, 'extraviada', 0
       from public.v_guias_custodia g

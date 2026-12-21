@@ -83,7 +83,7 @@ with sync_playwright() as pw:
     assert page.locator("#nav [data-aba=cadastro]").count() == 1 and page.locator("#nav [data-aba=gestao]").count() == 0
     aba(page, "cadastro")
     f = "#cd-form"
-    page.fill(f"{f} [name=num]", "G-E2E-001"); page.fill(f"{f} [name=ref]", "QXW 004821"); page.select_option(f"{f} [name=tipo]", "treatment")
+    page.fill(f"{f} [name=num]", "G-E2E-001"); page.fill(f"{f} [name=ref]", "Quitéria Xavier Weber"); page.select_option(f"{f} [name=tipo]", "treatment")
     page.fill(f"{f} [name=sess]", "2"); page.fill(f"{f} [name=val]", "2027-06-30"); page.fill(f"{f} [name=pin]", "1111")
     page.click(f"{f} button[type=submit]"); page.locator("#toast:not([hidden])").wait_for()
     assert "G-E2E-001" in page.inner_text("#toast"), page.inner_text("#toast")
@@ -91,8 +91,8 @@ with sync_playwright() as pw:
     assert page.evaluate("window.__imprimiu") >= 1
     pasta = psql("select folder_code from guides where guide_number='G-E2E-001'"); assert len(pasta) == 8
     ok(f"cadastro + etiqueta com QR (pasta {pasta})")
-    # LGPD: o cliente não lê patient_ref
-    assert "QXW 004821" not in page.content(), "patient_ref apareceu no DOM"
+    # LGPD: só o nome; nada de matrícula/CPF e nenhuma coluna patient_ref no cliente
+    assert "patient_ref" not in page.content() and "patient_mask" not in page.content()
     ok("LGPD: matrícula completa não aparece na tela")
 
     # PIN errado não conclui
@@ -143,13 +143,19 @@ with sync_playwright() as pw:
     # ---------- 4. Importação CSV (simulação → confirmação) ----------
     aba(page, "cadastro")
     csv = OUT / "lote.csv"
-    csv.write_text("Número da guia;Paciente;Tipo;Pagador;Convênio;Validade;Sessões\nG-E2E-010;JPS 001234;consulta;SUS;;30/12/2027;\nG-E2E-011;ABC 000777;tratamento;convenio;Plano X;30/12/2027;4\nG-E2E-010;JPS 001234;consulta;SUS;;;\nG-E2E-012;NOME COMPLETO DA PESSOA;consulta;SUS;;;\n", encoding="utf-8")
+    csv.write_text("Número da guia;Paciente;Tipo;Pagador;Validade;Sessões\nG-E2E-010;Ana Alves;consulta;SUS;30/12/2027;\nG-E2E-011;Bruno Barros;tratamento;convenio;30/12/2027;4\nG-E2E-010;Ana Alves;consulta;SUS;;\nG-E2E-012;JPS 001234;consulta;SUS;;\n", encoding="utf-8")
     page.set_input_files("#cd-arq", str(csv)); page.locator("#cd-previa table").wait_for()
     txt = page.inner_text("#cd-previa"); assert "2 válida(s), 2 com erro" in txt, txt
     assert psql("select count(*) from guides where guide_number like 'G-E2E-01%'") == "0", "simulação gravou!"
     page.fill("#cd-imp-pin", "1111"); page.click("#cd-imp-ok"); page.locator("#toast:not([hidden])").wait_for(); page.wait_for_timeout(600)
     assert psql("select count(*) from guides where guide_number in ('G-E2E-010','G-E2E-011')") == "2"
     ok("importação CSV: simulação não grava; confirmação cria só as válidas")
+
+    # ---------- 4b. Lote do Google Forms (Edge Function chama a RPC com service_role) ----------
+    psql("select public._forms_ingerir_lote('forms-e2e-0001','Thalita','envio',array['Ana Alves','Bruno Barros','Fulano Sem Guia'])")
+    aba(page, "lotes"); page.wait_for_timeout(600)
+    t = page.inner_text("#aba-lotes"); assert "Thalita" in t and "Ana Alves" in t and "sem guia" in t, t
+    ok("aba Lotes (Forms): lote da Thalita com nomes vinculados às guias")
     page.screenshot(path=str(OUT / "04-cadastro-lote.png"))
 
     # ---------- 5. Recepção: extravio e fechamento de turno ----------

@@ -161,7 +161,7 @@
   }
 
   /* ---------------- ações sobre uma guia ---------------- */
-  const resumoGuia = (g) => `<b>${esc(g.guide_number)}</b> · ${esc(g.patient_mask)} · ${esc(TIPO[g.guide_type])}<br>Com: ${esc(g.sector_name)}${g.current_holder_name ? ' — ' + esc(g.current_holder_name) : ''}`;
+  const resumoGuia = (g) => `<b>${esc(g.guide_number)}</b> · ${esc(g.patient_name)} · ${esc(TIPO[g.guide_type])}<br>Com: ${esc(g.sector_name)}${g.current_holder_name ? ' — ' + esc(g.current_holder_name) : ''}`;
   const pinTransf = () => (E.perfil.params.pin_obrigatorio_transferencia ? 'obrigatorio' : 'opcional');
   const pinSessao = () => (E.perfil.params.pin_obrigatorio_sessao ? 'obrigatorio' : 'opcional');
   const meuSetor = () => E.perfil.sector_code;
@@ -241,7 +241,7 @@
       const d = await rpc('guia_detalhe', { p_id: id }); const g = d.guia;
       const verAss = ['central_guias', 'gestor', 'admin'].includes(E.perfil.papel);
       $('#det-corpo').innerHTML = `<h2 id="det-titulo">Guia ${esc(g.guide_number)} ${statusPill(g)}</h2>
-        <div class="fatos"><div class="fato"><b>Paciente</b>${esc(g.patient_mask)}</div><div class="fato"><b>Tipo</b>${esc(TIPO[g.guide_type])}</div>
+        <div class="fatos"><div class="fato"><b>Paciente</b>${esc(g.patient_name)}</div><div class="fato"><b>Tipo</b>${esc(TIPO[g.guide_type])}</div>
         <div class="fato"><b>Convênio</b>${esc(g.payer_type)}${g.payer_name ? ' · ' + esc(g.payer_name) : ''}</div><div class="fato"><b>Validade</b>${fmtData(g.valid_until)}</div>
         <div class="fato"><b>Com</b>${esc(g.sector_name)}${g.current_holder_name ? '<br>' + esc(g.current_holder_name) : ''}</div><div class="fato"><b>Parada há</b>${fmtH(g.horas_parada)}</div>
         ${g.guide_type === 'treatment' ? `<div class="fato"><b>Sessões</b>${g.used_sessions}/${g.total_sessions} (saldo ${g.remaining_sessions})</div>` : ''}
@@ -271,7 +271,7 @@
     const raiz = () => $('#aba-operacao');
     function montar() {
       raiz().innerHTML = `<div class="card"><form id="op-form" role="search">
-        <label for="op-q">Número da guia, código da pasta (QR) ou código mascarado do paciente</label>
+        <label for="op-q">Nome do paciente (ou número da guia / código da pasta)</label>
         <div class="linha"><input id="op-q" class="busca-grande" type="search" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Digite ou passe o leitor de QR" autofocus>
         <button class="btn fixo" type="submit" data-ico="busca">Buscar</button><button class="btn sec fixo" type="button" id="op-camera" data-ico="camera" hidden>Câmera</button></div></form>
         <div id="op-lista" class="resultados" aria-live="polite"></div></div><div id="op-foco"></div><div id="op-pendentes"></div>`;
@@ -288,7 +288,7 @@
         const r = await rpc('guia_buscar', { p_q: q, p_limite: 10 });
         if (!r.length) { lista.innerHTML = '<p class="msg av">Nenhuma guia encontrada. Confira o número ou use o código impresso na pasta.</p>'; return; }
         if (r.length === 1 || r[0].rank <= 1) { lista.innerHTML = ''; mostrarGuia(r[0]); return; }
-        lista.innerHTML = r.map((g) => `<button class="res" data-id="${g.id}"><span class="num">${esc(g.guide_number)}</span><span>${esc(g.patient_mask)} · ${esc(TIPO[g.guide_type])}</span><span>${statusPill(g)} ${esc(g.sector_name)}</span></button>`).join('');
+        lista.innerHTML = r.map((g) => `<button class="res" data-id="${g.id}"><span class="num">${esc(g.guide_number)}</span><span>${esc(g.patient_name)} · ${esc(TIPO[g.guide_type])}</span><span>${statusPill(g)} ${esc(g.sector_name)}</span></button>`).join('');
       } catch (e) { lista.innerHTML = `<p class="msg er">${esc(e.message)}</p>`; }
     }
     function mostrarGuia(g) {
@@ -296,7 +296,7 @@
       const venc = g.dias_para_vencer;
       const zerado = g.guide_type === 'treatment' && g.remaining_sessions === 0, baixo = g.guide_type === 'treatment' && g.remaining_sessions > 0 && g.remaining_sessions <= 1;
       $('#op-foco').innerHTML = `<div class="card guia-foco"><div class="cab"><span class="num">${esc(g.guide_number)}</span><span>${statusPill(g)} ${pill(TIPO[g.guide_type])}</span></div>
-        <div class="fatos"><div class="fato"><b>Paciente</b>${esc(g.patient_mask)}</div><div class="fato"><b>Com quem está</b>${esc(g.sector_name)}${g.current_holder_name ? '<br>' + esc(g.current_holder_name) : ''}</div>
+        <div class="fatos"><div class="fato"><b>Paciente</b>${esc(g.patient_name)}</div><div class="fato"><b>Com quem está</b>${esc(g.sector_name)}${g.current_holder_name ? '<br>' + esc(g.current_holder_name) : ''}</div>
         <div class="fato"><b>Parada há</b>${fmtH(g.horas_parada)}${g.sla_estourado ? ' ' + pill('prazo estourado', 'er') : ''}</div>
         <div class="fato"><b>Validade</b>${fmtData(g.valid_until)}${venc != null && venc < 0 ? ' ' + pill('vencida', 'er') : venc != null && venc <= 7 ? ' ' + pill(`${venc} d`, 'av') : ''}</div>
         ${g.guide_type === 'treatment' ? `<div class="fato"><b>Saldo de sessões</b><span class="saldo">${g.remaining_sessions} de ${g.total_sessions}</span> ${zerado ? pill('zerado', 'er') : baixo ? pill('baixo', 'av') : ''}${g.open_session_at ? '<br>' + pill('sessão aberta', 'av') : ''}</div>` : ''}
@@ -314,7 +314,7 @@
         const [rt, rs] = await Promise.all([rpc('guias_custodia', { p_filtros: { status: 'em_transito' } }), rpc('guias_custodia', { p_filtros: { setor: meuSetor() } })]);
         const chegando = rt.itens.filter((g) => g.dispatch_to_code === meuSetor());
         const minhas = rs.itens.filter((g) => g.current_status !== 'em_transito');
-        const sec = (t, l, c) => (l.length ? `<div class="card"><h2>${t} <span class="badge${c ? '' : ' neutro'}">${l.length}</span></h2><div class="resultados">${l.slice(0, 12).map((g) => `<button class="res" data-id="${g.id}"><span><span class="num">${esc(g.guide_number)}</span> ${statusPill(g)} ${g.sla_estourado ? pill('atraso', 'er') : ''}</span><span>${esc(g.patient_mask)} · ${esc(TIPO[g.guide_type])} · ${fmtH(g.horas_parada)}</span></button>`).join('')}</div></div>` : '');
+        const sec = (t, l, c) => (l.length ? `<div class="card"><h2>${t} <span class="badge${c ? '' : ' neutro'}">${l.length}</span></h2><div class="resultados">${l.slice(0, 12).map((g) => `<button class="res" data-id="${g.id}"><span><span class="num">${esc(g.guide_number)}</span> ${statusPill(g)} ${g.sla_estourado ? pill('atraso', 'er') : ''}</span><span>${esc(g.patient_name)} · ${esc(TIPO[g.guide_type])} · ${fmtH(g.horas_parada)}</span></button>`).join('')}</div></div>` : '');
         el.innerHTML = souOperador() ? sec('Chegando ao meu setor (aguardam recebimento)', chegando, true) + sec(`Guias sob a custódia de ${SETOR_NOME[meuSetor()]}`, minhas, false) : '';
       } catch { el.innerHTML = ''; }
     }
@@ -355,8 +355,8 @@
       $('#qk').addEventListener('click', (ev) => { const k = ev.target.closest('[data-f]'); if (!k) return; $('#qf').reset(); const [c, v] = k.dataset.f.split('='); if (c === 'sla') $('#qf-sla').checked = true; else if (c === 'saldo') $('#qf-saldo').value = v; else if (c === 'status') $('#qf-status').value = v; else if (c === 'venc') $('#qf-venc').value = v; ler(); carregar(); });
       $('#q-xlsx').addEventListener('click', () => exportar('xlsx')); $('#q-csv').addEventListener('click', () => exportar('csv'));
     }
-    const linhasExport = () => dados.itens.map((g) => [g.guide_number, g.patient_mask, TIPO[g.guide_type], g.sector_name, g.current_holder_name || '', STATUS[g.current_status], Number(g.horas_parada), g.guide_type === 'treatment' ? g.remaining_sessions : '', g.valid_until ? fmtData(g.valid_until) : '', g.sla_estourado ? 'SIM' : '']);
-    const COLS = ['Guia', 'Paciente (código)', 'Tipo', 'Setor', 'Responsável', 'Status', 'Horas paradas', 'Saldo sessões', 'Validade', 'Atrasada'];
+    const linhasExport = () => dados.itens.map((g) => [g.guide_number, g.patient_name, TIPO[g.guide_type], g.sector_name, g.current_holder_name || '', STATUS[g.current_status], Number(g.horas_parada), g.guide_type === 'treatment' ? g.remaining_sessions : '', g.valid_until ? fmtData(g.valid_until) : '', g.sla_estourado ? 'SIM' : '']);
+    const COLS = ['Guia', 'Paciente', 'Tipo', 'Setor', 'Responsável', 'Status', 'Horas paradas', 'Saldo sessões', 'Validade', 'Atrasada'];
     function exportar(fmt) { if (!dados) return; window.CG.baixarTabela('guias-em-custodia', COLS, linhasExport(), fmt); }
     async function carregar() {
       if (!$('#qk')) montar();
@@ -370,7 +370,7 @@
         $('#q-corpo').innerHTML = r.itens.length ? r.itens.map((g) => {
           const zer = g.guide_type === 'treatment' && g.remaining_sessions === 0 && g.current_status !== 'concluida', bx = g.guide_type === 'treatment' && g.remaining_sessions === 1;
           const cls = g.current_status === 'extraviada_suspeita' || g.sla_estourado || zer ? 'linha-er' : bx || (g.dias_para_vencer != null && g.dias_para_vencer <= 7) ? 'linha-av' : '';
-          return `<tr class="clic ${cls}" data-id="${g.id}" tabindex="0"><td><b>${esc(g.guide_number)}</b></td><td>${esc(g.patient_mask)}</td><td>${esc(TIPO[g.guide_type])}</td>
+          return `<tr class="clic ${cls}" data-id="${g.id}" tabindex="0"><td><b>${esc(g.guide_number)}</b></td><td>${esc(g.patient_name)}</td><td>${esc(TIPO[g.guide_type])}</td>
             <td>${esc(g.sector_name)}<br><small>${esc(g.current_holder_name || '')}${g.current_status === 'em_transito' ? ' → ' + esc(g.dispatch_to_code) : ''}</small></td><td>${statusPill(g)}</td>
             <td>${fmtH(g.horas_parada)} ${g.sla_estourado ? pill('atraso', 'er') : ''}</td><td>${g.guide_type === 'treatment' ? `${g.remaining_sessions}/${g.total_sessions} ${zer ? pill('zerado', 'er') : bx ? pill('baixo', 'av') : ''}` : '—'}</td>
             <td>${fmtData(g.valid_until)}${g.dias_para_vencer != null && g.dias_para_vencer < 0 ? ' ' + pill('vencida', 'er') : ''}</td></tr>`;
@@ -387,7 +387,7 @@
       try {
         const r = await rpc('alertas_listar', {}); E.alertas = r; badge();
         el.innerHTML = `<div class="card"><h2>Alertas abertos <span class="badge">${r.length}</span></h2>${r.length ? `<div class="tabela-wrap"><table><thead><tr><th>Gravidade</th><th>Alerta</th><th>Guia</th><th>Com</th><th>Desde</th><th></th></tr></thead><tbody>${r.map((a) => `<tr class="clic ${a.severity === 'critico' ? 'linha-er' : a.severity === 'atencao' ? 'linha-av' : ''}" data-id="${a.guia.id}">
-          <td>${pill(a.severity, SEV[a.severity])}</td><td><b>${esc(KIND[a.kind] || a.kind)}</b><br><small>${esc(a.message)}</small></td><td>${esc(a.guia.guide_number)}<br><small>${esc(a.guia.patient_mask)}</small></td>
+          <td>${pill(a.severity, SEV[a.severity])}</td><td><b>${esc(KIND[a.kind] || a.kind)}</b><br><small>${esc(a.message)}</small></td><td>${esc(a.guia.guide_number)}<br><small>${esc(a.guia.patient_name)}</small></td>
           <td>${esc(a.sector_name || a.guia.sector_code)}<br><small>${esc(a.guia.current_holder_name || '')}</small></td><td>${fmtDH(a.created_at)}</td>
           <td>${a.kind === 'pendencia_manual' ? `<button class="btn mini sec" data-resolver="${a.id}">Resolver</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="vazio">Nenhum alerta aberto. Tudo em ordem.</p>'}
           <p class="dica">Os alertas se resolvem sozinhos quando a situação é corrigida (guia recebida, baixa feita, guia devolvida). Pendências reportadas à mão exigem “Resolver”.</p></div>`;
@@ -442,7 +442,7 @@
   function iniciarApp() {
     mostrar('app'); const p = E.perfil;
     $('#quem').textContent = `${p.nome} · ${PAPEL[p.papel]}${p.sector_name ? ' · ' + p.sector_name : ''}`;
-    const ORDEM = ['operacao', 'painel', 'cadastro', 'fechamento', 'alertas', 'gestao'];
+    const ORDEM = ['operacao', 'painel', 'cadastro', 'fechamento', 'alertas', 'lotes', 'gestao'];
     const lista = ORDEM.map((i) => E.abas[i]).filter((a) => a && a.papeis.includes(p.papel));
     $('#nav').innerHTML = lista.map((a) => `<button data-aba="${a.id}" data-ico="${a.ico}">${esc(a.titulo)}${a.id === 'alertas' ? ' <span class="badge" id="nav-badge-alertas" hidden>0</span>' : ''}</button>`).join('');
     $('#nav').onclick = (ev) => { const b = ev.target.closest('[data-aba]'); if (b) irPara(b.dataset.aba); };

@@ -14,7 +14,7 @@ begin
   raise exception 'Data "%" inválida (use AAAA-MM-DD ou DD/MM/AAAA).', v;
 end $$;
 
--- linhas: [{"guide_number","patient_ref","guide_type","payer_type","payer_name","valid_until","total_sessions"}]
+-- linhas: [{"guide_number","patient_name","guide_type","payer_type","payer_name","valid_until","total_sessions"}]
 -- p_simular = true: valida tudo e desfaz (sem PIN). Cada linha é independente: erro em uma não barra as outras.
 create or replace function public.guia_importar(p_linhas jsonb, p_simular boolean default true, p_pin text default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
@@ -33,7 +33,7 @@ begin
     i := i + 1;
     begin
       v_num := upper(btrim(coalesce(r ->> 'guide_number', '')));
-      if v_num = any (v_vistos) then raise exception 'Número % repetido no arquivo.', v_num; end if;
+      if v_num <> '' and v_num = any (v_vistos) then raise exception 'Número % repetido no arquivo.', v_num; end if;
       v_vistos := v_vistos || v_num;
       v_tipo := case lower(btrim(coalesce(r ->> 'guide_type', '')))
                   when 'consulta' then 'consultation' when 'consultation' then 'consultation'
@@ -41,18 +41,18 @@ begin
                   else null end;
       v_pag := case lower(btrim(coalesce(r ->> 'payer_type', '')))
                  when 'sus' then 'SUS' when 'convenio' then 'convenio' when 'convênio' then 'convenio' when 'particular' then 'particular' else null end;
-      g := public._criar_guia(a, r ->> 'guide_number', r ->> 'patient_ref', v_tipo, v_pag, r ->> 'payer_name', public._data_flex(r ->> 'valid_until'),
+      g := public._criar_guia(a, r ->> 'guide_number', r ->> 'patient_name', v_tipo, v_pag, null, public._data_flex(r ->> 'valid_until'),
                               nullif(btrim(r ->> 'total_sessions'), '')::int, v_metodo, 'Importação em lote');
       if coalesce(p_simular, true) then raise exception using errcode = 'P0777', message = 'SIMULACAO'; end if;
       v_ok := v_ok + 1;
-      v_saida := v_saida || jsonb_build_array(jsonb_build_object('linha', i, 'guide_number', g.guide_number, 'ok', true, 'id', g.id, 'folder_code', g.folder_code));
+      v_saida := v_saida || jsonb_build_array(jsonb_build_object('linha', i, 'guide_number', g.guide_number, 'paciente', g.patient_name, 'ok', true, 'id', g.id, 'folder_code', g.folder_code));
     exception
       when sqlstate 'P0777' then
         v_ok := v_ok + 1;
-        v_saida := v_saida || jsonb_build_array(jsonb_build_object('linha', i, 'guide_number', v_num, 'ok', true));
+        v_saida := v_saida || jsonb_build_array(jsonb_build_object('linha', i, 'guide_number', v_num, 'paciente', left(r ->> 'patient_name', 60), 'ok', true));
       when others then
         v_err := v_err + 1;
-        v_saida := v_saida || jsonb_build_array(jsonb_build_object('linha', i, 'guide_number', v_num, 'ok', false,
+        v_saida := v_saida || jsonb_build_array(jsonb_build_object('linha', i, 'guide_number', v_num, 'paciente', left(r ->> 'patient_name', 60), 'ok', false,
                      'erro', case when sqlerrm like '%invalid input syntax%' then 'Valor numérico inválido.' else sqlerrm end));
     end;
   end loop;
@@ -69,7 +69,7 @@ begin
   if public.meu_papel() not in ('central_guias', 'gestor', 'admin') then raise exception 'Seu perfil não imprime etiquetas.' using errcode = '42501'; end if;
   if p_ids is null or cardinality(p_ids) = 0 or cardinality(p_ids) > 300 then raise exception 'Selecione de 1 a 300 guias.'; end if;
   return coalesce((select jsonb_agg(jsonb_build_object('id', g.id, 'guide_number', g.guide_number, 'folder_code', g.folder_code,
-      'qr', 'CG:' || g.folder_code, 'patient_mask', g.patient_mask, 'guide_type', g.guide_type, 'payer_type', g.payer_type,
+      'qr', 'CG:' || g.folder_code, 'patient_name', g.patient_name, 'guide_type', g.guide_type, 'payer_type', g.payer_type,
       'valid_until', g.valid_until, 'total_sessions', g.total_sessions) order by g.id)
     from public.guides g where g.id = any (p_ids)), '[]'::jsonb);
 end $$;
@@ -80,7 +80,7 @@ language plpgsql stable set search_path = public as $$
 begin
   if public.meu_papel() not in ('central_guias', 'gestor', 'admin') then raise exception 'Acesso negado.' using errcode = '42501'; end if;
   return coalesce((select jsonb_agg(to_jsonb(x) order by x.id desc) from (
-    select id, guide_number, folder_code, patient_mask, guide_type, payer_type, valid_until, total_sessions, created_at
+    select id, guide_number, folder_code, patient_name, guide_type, payer_type, valid_until, total_sessions, created_at
       from public.v_guias_custodia where created_at > now() - make_interval(hours => greatest(1, least(coalesce(p_horas, 24), 720))) limit 300) x), '[]'::jsonb);
 end $$;
 

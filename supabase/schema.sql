@@ -390,7 +390,7 @@ begin
               and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e') loop
     execute format('revoke all on function %s from public, anon, authenticated', f.assinatura);
     execute format('grant execute on function %s to service_role', f.assinatura);
-    if (f.proname !~ '^_' or f.proname in ('_param', '_hoje', '_fuso', '_verificar_cadeia_guia')) and f.proname not in ('push_config_servico', 'push_salvar_chaves', 'admin_cadastrar_perfil', 'admin_desativar_perfil',
+    if (f.proname !~ '^_' or f.proname in ('_param', '_hoje', '_fuso', '_verificar_cadeia_guia', '_norm_nome')) and f.proname not in ('push_config_servico', 'push_salvar_chaves', 'admin_cadastrar_perfil', 'admin_desativar_perfil',
          'admin_preparar_push', 'admin_definir_segredo_integracao', 'ping', 'integracao_verificar', 'integracao_fila', 'integracao_marcar') then
       execute format('grant execute on function %s to authenticated', f.assinatura);
     end if;

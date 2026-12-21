@@ -130,7 +130,7 @@ begin
           from public.guide_alerts a left join public.sectors s on s.id = a.sector_id
          where a.created_at >= v_ini and a.kind <> 'pendencia_manual' group by 1, 2) x), '[]'::jsonb),
     'top_guias_paradas', coalesce((select jsonb_agg(to_jsonb(x)) from (
-        select g.id, g.guide_number, g.patient_mask, g.guide_type, g.sector_code, g.current_status, g.current_holder_name, g.horas_parada, g.limite_horas
+        select g.id, g.guide_number, g.patient_name, g.guide_type, g.sector_code, g.current_status, g.current_holder_name, g.horas_parada, g.limite_horas
           from public.v_guias_custodia g
          where g.current_status not in ('concluida') and not (g.cycle_custody and g.open_session_at is null) and g.sector_code <> 'CENTRAL'
          order by g.horas_parada desc limit 10) x), '[]'::jsonb));
@@ -161,7 +161,7 @@ begin
   perform public._exigir_perfil(array['central_guias', 'gestor', 'admin']);
   select * into p from public._periodo(p_ini, p_fim);
   return coalesce((select jsonb_agg(jsonb_build_object(
-      'quando', m.created_at, 'guia', g.guide_number, 'codigo_paciente', g.patient_mask, 'tipo', g.guide_type, 'acao', m.action,
+      'quando', m.created_at, 'guia', g.guide_number, 'paciente', g.patient_name, 'tipo', g.guide_type, 'acao', m.action,
       'de', sf.code, 'para', st.code, 'entregue_por', m.handed_over_by, 'recebido_por', m.received_by, 'executado_por', m.actor_name,
       'sessao', m.session_delta, 'metodo', m.confirm_method, 'assinatura', m.signature_ref, 'status_depois', m.status_after, 'notas', m.notes) order by m.id)
     from (select * from public.guide_movements where created_at >= p.ini and created_at < p.fim order by id limit 20000) m

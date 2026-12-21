@@ -42,14 +42,14 @@
       }); return Array.from(l, (x) => x ?? '');
     }).filter((l) => l.some((x) => String(x).trim() !== ''));
   }
-  const CAMPOS = { guide_number: ['numero', 'número', 'guia', 'n guia', 'nº guia', 'guide_number', 'numero da guia', 'número da guia'], patient_ref: ['paciente', 'patient_ref', 'iniciais e matricula', 'iniciais+matricula', 'referencia', 'referência', 'matricula', 'matrícula'],
-    guide_type: ['tipo', 'guide_type'], payer_type: ['pagador', 'payer_type', 'convenio/sus', 'sus/convenio', 'tipo pagador'], payer_name: ['convenio', 'convênio', 'nome do convenio', 'payer_name', 'operadora'],
+  const CAMPOS = { guide_number: ['numero', 'número', 'guia', 'n guia', 'nº guia', 'guide_number', 'numero da guia', 'número da guia'], patient_name: ['paciente', 'nome', 'nome do paciente', 'patient_name'],
+    guide_type: ['tipo', 'guide_type'], payer_type: ['pagador', 'payer_type', 'convenio/sus', 'sus/convenio', 'tipo pagador'],
     valid_until: ['validade', 'valid_until', 'valida ate', 'válida até'], total_sessions: ['sessoes', 'sessões', 'total_sessions', 'total sessoes', 'total de sessões'] };
   function paraLinhas(tab) {
     const norm = (s) => String(s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const cab = tab[0].map(norm); const mapa = {};
     Object.entries(CAMPOS).forEach(([k, nomes]) => { const i = cab.findIndex((c) => nomes.map(norm).includes(c)); if (i >= 0) mapa[k] = i; });
-    ['guide_number', 'patient_ref', 'guide_type'].forEach((k) => { if (mapa[k] == null) throw new Error(`Coluna obrigatória não encontrada: ${k === 'guide_number' ? 'Número da guia' : k === 'patient_ref' ? 'Paciente (iniciais + matrícula)' : 'Tipo'}.`); });
+    ['patient_name', 'guide_type'].forEach((k) => { if (mapa[k] == null) throw new Error(`Coluna obrigatória não encontrada: ${k === 'patient_name' ? 'Paciente (nome)' : 'Tipo'}.`); });
     return tab.slice(1).map((l) => { const o = {}; Object.entries(mapa).forEach(([k, i]) => { o[k] = String(l[i] ?? '').trim(); }); return o; });
   }
 
@@ -57,7 +57,7 @@
   async function imprimirEtiquetas(ids) {
     try {
       const r = await rpc('guia_etiquetas', { p_ids: ids });
-      $('#etiquetas').innerHTML = r.map((g) => `<div class="etq">${window.QR.svg(g.qr, { tamanho: 128, rotulo: 'QR da guia ' + g.guide_number })}<div><div class="n">${esc(g.guide_number)}</div><div class="m">${esc(g.patient_mask)}</div>
+      $('#etiquetas').innerHTML = r.map((g) => `<div class="etq">${window.QR.svg(g.qr, { tamanho: 128, rotulo: 'QR da guia ' + g.guide_number })}<div><div class="n">${esc(g.guide_number)}</div><div class="m">${esc(g.patient_name)}</div>
         <div class="m">${esc(TIPO[g.guide_type])} · ${esc(g.payer_type)}${g.guide_type === 'treatment' && g.total_sessions ? ' · ' + g.total_sessions + ' sess.' : ''}</div><div class="m">Val.: ${fmtData(g.valid_until)}</div><div class="c">${esc(g.folder_code)}</div></div></div>`).join('');
       document.body.classList.add('imprimindo-etq'); const lim = () => { document.body.classList.remove('imprimindo-etq'); window.removeEventListener('afterprint', lim); };
       window.addEventListener('afterprint', lim); setTimeout(() => window.print(), 100);
@@ -70,32 +70,31 @@
     const raiz = () => $('#aba-cadastro');
     function montar() {
       raiz().innerHTML = `<div class="grade g2"><form class="card" id="cd-form"><h2 data-ico="mais">Nova guia</h2>
-        <label>Número da guia<input name="num" required maxlength="40" autocapitalize="characters"></label>
-        <label>Paciente — INICIAIS + MATRÍCULA <small>(ex.: MSA 004821; nunca o nome completo, CPF ou diagnóstico)</small><input name="ref" required maxlength="40" autocapitalize="characters"></label>
+        <label>Paciente — nome <small>(somente o nome; sem CPF, matrícula, diagnóstico ou observações)</small><input name="ref" required maxlength="120" autocomplete="off"></label>
+        <label>Número da guia <small>(opcional; se vazio o sistema gera)</small><input name="num" maxlength="40" autocapitalize="characters"></label>
         <div class="linha"><label>Tipo<select name="tipo"><option value="consultation">Consulta</option><option value="treatment">Tratamento / Quimioterapia</option></select></label>
         <label>Pagador<select name="pag"><option value="SUS">SUS</option><option value="convenio">Convênio</option><option value="particular">Particular</option></select></label></div>
-        <label id="cd-conv-w" hidden>Nome do convênio<input name="conv" maxlength="80"></label>
         <div class="linha"><label>Validade<input name="val" type="date"></label><label id="cd-sess-w" hidden>Total de sessões do ciclo<input name="sess" type="number" min="1" max="99"></label></div>
         <label>PIN (confirma o cadastro)<input name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
         <p class="msg er" id="cd-erro" role="alert" hidden></p><button class="btn" type="submit">Cadastrar guia</button></form>
         <div class="card"><h2 data-ico="upload">Importar lote (CSV ou XLSX)</h2>
-        <p class="dica">Colunas: Número da guia, Paciente (iniciais + matrícula), Tipo (consulta/tratamento), Pagador (SUS/convênio/particular), Convênio, Validade, Sessões. Primeiro simule: nada é gravado até você confirmar.</p>
+        <p class="dica">Colunas: Paciente (nome), Tipo (consulta/tratamento), Pagador (SUS/convênio/particular), Número da guia (opcional), Validade, Sessões. Primeiro simule: nada é gravado até você confirmar.</p>
         <div class="linha"><button class="btn sec fixo mini" id="cd-modelo" data-ico="baixar">Baixar modelo CSV</button></div>
         <label>Arquivo<input id="cd-arq" type="file" accept=".csv,.xlsx,text/csv"></label><div id="cd-previa"></div></div></div>
         <div class="card"><div class="linha"><h2 class="fixo">Guias cadastradas nas últimas 24 h</h2><button class="btn mini fixo" id="cd-etq" data-ico="imprimir">Imprimir etiquetas selecionadas</button></div><div id="cd-recentes"></div></div>`;
       const f = $('#cd-form');
-      const ajusta = () => { $('#cd-sess-w').hidden = f.tipo.value !== 'treatment'; $('#cd-conv-w').hidden = f.pag.value !== 'convenio'; };
+      const ajusta = () => { $('#cd-sess-w').hidden = f.tipo.value !== 'treatment'; };
       f.tipo.addEventListener('change', ajusta); f.pag.addEventListener('change', ajusta); ajusta();
       f.addEventListener('submit', async (ev) => {
         ev.preventDefault(); const er = $('#cd-erro'); er.hidden = true;
         try {
-          const r = await acao('guia_criar', { p_guide_number: f.num.value.trim().toUpperCase(), p_patient_ref: f.ref.value.trim().toUpperCase(), p_guide_type: f.tipo.value, p_payer_type: f.pag.value,
-            p_payer_name: f.pag.value === 'convenio' ? f.conv.value.trim() || null : null, p_valid_until: f.val.value || null, p_total_sessions: f.tipo.value === 'treatment' ? Number(f.sess.value) || null : null, p_pin: f.pin.value || null });
+          const r = await acao('guia_criar', { p_patient_name: f.ref.value.trim(), p_guide_number: f.num.value.trim().toUpperCase() || null, p_guide_type: f.tipo.value, p_payer_type: f.pag.value,
+            p_valid_until: f.val.value || null, p_total_sessions: f.tipo.value === 'treatment' ? Number(f.sess.value) || null : null, p_pin: f.pin.value || null });
           toast(`Guia ${r.guia.guide_number} cadastrada. Código da pasta: ${r.guia.folder_code}`); f.reset(); ajusta(); await recentesCarregar(); imprimirEtiquetas([r.guia.id]);
         } catch (e) { er.textContent = e.message; er.hidden = false; } finally { f.pin.value = ''; }
       });
-      $('#cd-modelo').addEventListener('click', () => baixarTabela('modelo-importacao-guias', ['Número da guia', 'Paciente', 'Tipo', 'Pagador', 'Convênio', 'Validade', 'Sessões'],
-        [['G-2026-0001', 'MSA 004821', 'tratamento', 'convenio', 'Plano Exemplo', hoje(60).split('-').reverse().join('/'), '6'], ['G-2026-0002', 'JPS 001234', 'consulta', 'SUS', '', '', '']], 'csv'));
+      $('#cd-modelo').addEventListener('click', () => baixarTabela('modelo-importacao-guias', ['Paciente', 'Tipo', 'Pagador', 'Número da guia', 'Validade', 'Sessões'],
+        [['Maria Souza', 'tratamento', 'convenio', '', hoje(60).split('-').reverse().join('/'), '6'], ['João Pereira', 'consulta', 'SUS', '', '', '']], 'csv'));
       $('#cd-arq').addEventListener('change', simular);
       $('#cd-etq').addEventListener('click', () => { const ids = $$('.sel-lote:checked', raiz()).map((c) => Number(c.value)); if (!ids.length) toast('Marque as guias que deseja imprimir.', true); else imprimirEtiquetas(ids); });
     }
@@ -122,7 +121,7 @@
     }
     async function recentesCarregar() {
       try { recentes = await rpc('guias_recentes', { p_horas: 24 });
-        $('#cd-recentes').innerHTML = recentes.length ? `<div class="tabela-wrap"><table><thead><tr><th></th><th>Guia</th><th>Paciente</th><th>Tipo</th><th>Pasta</th><th>Validade</th></tr></thead><tbody>${recentes.map((g) => `<tr><td><input class="sel-lote" type="checkbox" value="${g.id}" aria-label="Selecionar ${esc(g.guide_number)}"></td><td>${esc(g.guide_number)}</td><td>${esc(g.patient_mask)}</td><td>${esc(TIPO[g.guide_type])}</td><td class="mono">${esc(g.folder_code)}</td><td>${fmtData(g.valid_until)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="vazio">Nenhuma guia cadastrada nas últimas 24 horas.</p>';
+        $('#cd-recentes').innerHTML = recentes.length ? `<div class="tabela-wrap"><table><thead><tr><th></th><th>Guia</th><th>Paciente</th><th>Tipo</th><th>Pasta</th><th>Validade</th></tr></thead><tbody>${recentes.map((g) => `<tr><td><input class="sel-lote" type="checkbox" value="${g.id}" aria-label="Selecionar ${esc(g.guide_number)}"></td><td>${esc(g.guide_number)}</td><td>${esc(g.patient_name)}</td><td>${esc(TIPO[g.guide_type])}</td><td class="mono">${esc(g.folder_code)}</td><td>${fmtData(g.valid_until)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="vazio">Nenhuma guia cadastrada nas últimas 24 horas.</p>';
       } catch (e) { $('#cd-recentes').innerHTML = `<p class="msg er">${esc(e.message)}</p>`; }
     }
     return { async carregar() { if (!$('#cd-form')) montar(); await recentesCarregar(); } };
@@ -147,8 +146,8 @@
         rel.addEventListener('submit', async (ev) => { ev.preventDefault();
           try { const r = await rpc('relatorio_movimentacoes', { p_ini: rel.ini.value, p_fim: rel.fim.value, p_setor: rel.setor.value || null });
             if (!r.length) { toast('Nenhuma movimentação no período.', true); return; }
-            baixarTabela('movimentacoes-guias', ['Quando', 'Guia', 'Paciente (código)', 'Tipo', 'Ação', 'De', 'Para', 'Entregue por', 'Recebido por', 'Registrado por', 'Sessão', 'Confirmação', 'Assinatura', 'Status depois', 'Notas'],
-              r.map((m) => [fmtDH(m.quando), m.guia, m.codigo_paciente, TIPO[m.tipo] || m.tipo, ACAO[m.acao] || m.acao, m.de || '', m.para || '', m.entregue_por || '', m.recebido_por || '', m.executado_por, m.sessao || '', m.metodo || '', m.assinatura || '', STATUS[m.status_depois] || m.status_depois, m.notas || '']), fmt);
+            baixarTabela('movimentacoes-guias', ['Quando', 'Guia', 'Paciente', 'Tipo', 'Ação', 'De', 'Para', 'Entregue por', 'Recebido por', 'Registrado por', 'Sessão', 'Confirmação', 'Assinatura', 'Status depois', 'Notas'],
+              r.map((m) => [fmtDH(m.quando), m.guia, m.paciente, TIPO[m.tipo] || m.tipo, ACAO[m.acao] || m.acao, m.de || '', m.para || '', m.entregue_por || '', m.recebido_por || '', m.executado_por, m.sessao || '', m.metodo || '', m.assinatura || '', STATUS[m.status_depois] || m.status_depois, m.notas || '']), fmt);
           } catch (e) { toast(e.message, true); } });
       }
     }
@@ -159,15 +158,15 @@
         el.innerHTML = `<h2 data-ico="verificar">Fechamento de turno — conciliação</h2><p class="dica">Escopo: <b>${esc(fila.escopo === 'todos' ? 'todos os setores' : SETOR_NOME[fila.escopo] || fila.escopo)}</b>. Confira fisicamente cada guia da lista e marque o resultado. Guias não localizadas ficam como EXTRAVIADA (suspeita) e geram alerta.</p>
           ${it.length ? `<div class="linha"><button class="btn sec mini fixo" id="fc-todas" data-ico="ok">Marcar todas como localizadas</button><button class="btn sec mini fixo" id="fc-xlsx" data-ico="planilha">Exportar XLSX</button><button class="btn sec mini fixo" id="fc-csv">CSV</button></div>
           <div class="tabela-wrap"><table><thead><tr><th>Guia</th><th>Motivo</th><th>Com quem / último recebedor</th><th>Parada</th><th>Resultado</th><th>Nota</th></tr></thead><tbody>${it.map((g) => `<tr class="${g.motivo === 'extraviada' ? 'linha-er' : ''}" data-gid="${g.guide_id}">
-            <td><b>${esc(g.guide_number)}</b><br><small>${esc(g.patient_mask)} · ${esc(TIPO[g.guide_type])}</small></td><td>${esc(MOTIVO[g.motivo] || g.motivo)}</td>
+            <td><b>${esc(g.guide_number)}</b><br><small>${esc(g.patient_name)} · ${esc(TIPO[g.guide_type])}</small></td><td>${esc(MOTIVO[g.motivo] || g.motivo)}</td>
             <td>${esc(g.sector_name)}<br><small>Último recebedor: ${esc(g.ultimo_recebedor || '—')}${g.horas_com_ultimo_recebedor != null ? ' (' + fmtH(g.horas_com_ultimo_recebedor) + ')' : ''}</small></td><td>${fmtH(g.horas_parada)}</td>
             <td><select data-res aria-label="Resultado da guia ${esc(g.guide_number)}"><option value="nao_conferida">Não conferida</option><option value="localizada">Localizada</option><option value="nao_localizada">NÃO localizada</option></select></td><td><input data-nota maxlength="200" aria-label="Nota"></td></tr>`).join('')}</tbody></table></div>`
           : '<p class="msg ok">Nenhuma guia pendente de conciliação neste escopo.</p>'}
           <label>Observação do fechamento (opcional)<input id="fc-obs" maxlength="300"></label><label>PIN<input id="fc-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
           <p class="msg er" id="fc-erro" hidden role="alert"></p><button class="btn" id="fc-fechar" data-ico="cadeado">Fechar turno</button>`;
         const b = $('#fc-todas'); if (b) b.addEventListener('click', () => $$('[data-res]', el).forEach((s) => { s.value = 'localizada'; }));
-        const exp = (f) => baixarTabela('conciliacao-turno', ['Guia', 'Paciente (código)', 'Tipo', 'Motivo', 'Setor', 'Responsável atual', 'Último recebedor', 'Recebido em', 'Horas parada'],
-          it.map((g) => [g.guide_number, g.patient_mask, TIPO[g.guide_type], MOTIVO[g.motivo] || g.motivo, g.sector_name, g.responsavel_atual || '', g.ultimo_recebedor || '', g.recebido_em ? fmtDH(g.recebido_em) : '', Number(g.horas_parada)]), f);
+        const exp = (f) => baixarTabela('conciliacao-turno', ['Guia', 'Paciente', 'Tipo', 'Motivo', 'Setor', 'Responsável atual', 'Último recebedor', 'Recebido em', 'Horas parada'],
+          it.map((g) => [g.guide_number, g.patient_name, TIPO[g.guide_type], MOTIVO[g.motivo] || g.motivo, g.sector_name, g.responsavel_atual || '', g.ultimo_recebedor || '', g.recebido_em ? fmtDH(g.recebido_em) : '', Number(g.horas_parada)]), f);
         if ($('#fc-xlsx')) { $('#fc-xlsx').addEventListener('click', () => exp('xlsx')); $('#fc-csv').addEventListener('click', () => exp('csv')); }
         $('#fc-fechar').addEventListener('click', fechar);
       } catch (e) { el.innerHTML = `<p class="msg er">${esc(e.message)}</p>`; }
@@ -256,7 +255,23 @@
     return { carregar };
   })();
 
+  /* ================= ABA Lotes (Forms) ================= */
+  const lotes = (() => {
+    const raiz = () => $('#aba-lotes');
+    async function carregar() {
+      raiz().innerHTML = '<div class="card"><p class="dica">Carregando…</p></div>';
+      const r = await rpc('lotes_listar', { p_limite: 30 });
+      const ls = Array.isArray(r) ? r : (r && r.lotes) || [];
+      raiz().innerHTML = `<div class="card"><h2 data-ico="upload">Lotes recebidos pelo Google Forms</h2><p class="dica">Registro de entrega a destinatário externo. Não altera a custódia das guias.</p></div>` +
+        (ls.length ? ls.map((l) => `<div class="card"><h2>${esc(l.destinatario)} · ${esc(l.tipo)} <span class="badge neutro">${(l.itens || []).length}/${l.total}</span></h2><small>${fmtDH(l.criado_em)}${l.rejeitados ? ' · ' + l.rejeitados + ' nome(s) recusado(s)' : ''}</small>
+          <div class="tabela-wrap"><table><thead><tr><th>#</th><th>Paciente</th><th>Guia</th></tr></thead><tbody>${(l.itens || []).map((i) => `<tr><td>${i.posicao}</td><td>${esc(i.paciente)}</td><td>${i.guia ? `<b>${esc(i.guia.guide_number)}</b> · ${esc(i.guia.sector_name || '')}` : '<span class="badge neutro">sem guia</span>'}</td></tr>`).join('')}</tbody></table></div></div>`).join('')
+          : '<div class="card"><p class="vazio">Nenhum lote recebido.</p></div>');
+    }
+    return { carregar };
+  })();
+
   registrarAba('cadastro', 'Cadastro / Lote', 'mais', ['central_guias'], cadastro);
   registrarAba('fechamento', 'Auditoria & Fechamento', 'escudo', window.CG.TODOS, fechamento);
+  registrarAba('lotes', 'Lotes (Forms)', 'upload', ['central_guias', 'gestor', 'admin'], lotes);
   registrarAba('gestao', 'Gestão', 'painel', ['gestor', 'admin'], gestao);
 })();

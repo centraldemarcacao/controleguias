@@ -41,31 +41,33 @@ do $$
 declare j jsonb; r text; g1 bigint; g2 bigint; g3 bigint; g4 bigint; i int; v_val text := (current_date + 30)::text; n int; v_notas text; v_fila jsonb; v_mov bigint; v_t1 int;
 begin
   -- ============ 1. cadastro e LGPD ============
-  r := t.e('recep@x', $q$public.guia_criar('G-001','MSA 004821','consultation','SUS')$q$);
+  r := t.e('recep@x', $q$public.guia_criar('Maria Souza','consultation','SUS','G-001')$q$);
   perform t.afirma('recepção não abre guia', r like 'ERRO:%Seu perfil%', r);
-  r := t.e('fat@x', $q$public.guia_criar('G-001','MSA 004821','consultation','SUS')$q$);
+  r := t.e('fat@x', $q$public.guia_criar('Maria Souza','consultation','SUS','G-001')$q$);
   perform t.afirma('faturamento não abre guia (só a Central)', r like 'ERRO:%Central%', r);
-  r := t.e('central@x', $q$public.guia_criar('G-001','Maria Souza Almeida','consultation','SUS')$q$);
-  perform t.afirma('nome completo rejeitado', r like 'ERRO:%INICIAIS%', r);
-  r := t.e('central@x', $q$public.guia_criar('G-001','JOSE 12345678901','consultation','SUS')$q$);
-  perform t.afirma('CPF rejeitado', r like 'ERRO:%CPF%', r);
-  r := t.e('central@x', $q$public.guia_criar('G-001','MSA 004821','treatment','SUS')$q$);
+  r := t.e('central@x', $q$public.guia_criar('MSA 004821','consultation','SUS','G-001')$q$);
+  perform t.afirma('matrícula/iniciais rejeitadas (só nome)', r like 'ERRO:%Nome do paciente inválido%', r);
+  r := t.e('central@x', $q$public.guia_criar('Jose 12345678901','consultation','SUS','G-001')$q$);
+  perform t.afirma('CPF/dígitos rejeitados', r like 'ERRO:%Nome do paciente inválido%', r);
+  r := t.e('central@x', $q$public.guia_criar('Maria Souza','treatment','SUS','G-001')$q$);
   perform t.afirma('tratamento exige total de sessões', r like 'ERRO:%total de sessões%', r);
-  r := t.e('central@x', $q$public.guia_criar('G-001','MSA 004821','consultation','convenio')$q$);
-  perform t.afirma('convênio exige nome', r like 'ERRO:%convênio%', r);
-  j := t.j('central@x', format($q$public.guia_criar('Q-100','JPS 771234','treatment','convenio','Unimed',%L::date,3)$q$, v_val));
+  j := t.j('central@x', format($q$public.guia_criar('Jurema Brito','treatment','convenio','Q-100','Unimed',%L::date,3)$q$, v_val));
   g1 := (j -> 'guia' ->> 'id')::bigint;
   perform t.afirma('tratamento criado na Central com saldo', j -> 'guia' ->> 'current_status' = 'na_central' and j -> 'guia' ->> 'sector_code' = 'CENTRAL' and j -> 'guia' ->> 'remaining_sessions' = '3', j::text);
-  perform t.afirma('máscara do paciente nas telas', j -> 'guia' ->> 'patient_mask' = 'JPS •••234', j::text);
+  perform t.afirma('guia identificada pelo nome do paciente', j -> 'guia' ->> 'patient_name' = 'Jurema Brito' and not (j -> 'guia' ? 'patient_ref'), j::text);
   perform t.afirma('código da pasta com 8 caracteres', (j -> 'guia' ->> 'folder_code') ~ '^[A-Z2-9]{8}$', j::text);
-  j := t.j('central@x', $q$public.guia_criar('C-200','AB 55501','consultation','SUS')$q$);
+  j := t.j('central@x', $q$public.guia_criar('Carolina Silvestre','consultation','SUS','C-200')$q$);
   g2 := (j -> 'guia' ->> 'id')::bigint;
-  r := t.e('central@x', $q$public.guia_criar('c-200','AB 55501','consultation','SUS')$q$);
+  r := t.e('central@x', $q$public.guia_criar('Carolina Silvestre','consultation','SUS','c-200')$q$);
   perform t.afirma('número duplicado (sem diferenciar caixa)', r like 'ERRO:%Já existe%', r);
-  r := t.como('recep@x', 'select patient_ref from public.guides limit 1');
-  perform t.afirma('cliente NÃO lê patient_ref (privilégio por coluna)', r like 'ERRO:%permission denied%', r);
+  r := t.como('anon', 'select patient_name from public.guides limit 1');
+  perform t.afirma('anon NÃO lê o nome do paciente', r like 'ERRO:%permission denied%', r);
+  r := t.como('recep@x', 'select count(*) from information_schema.columns where table_name = ''guides'' and column_name in (''patient_ref'', ''patient_mask'')');
+  perform t.afirma('colunas de matrícula/iniciais foram eliminadas', r = '0', r);
+  j := t.j('central@x', $q$public.guia_criar('Sem Numero Papel','consultation','SUS')$q$);
+  perform t.afirma('número do papel é opcional (código gerado pelo sistema)', j -> 'guia' ->> 'guide_number' like 'S-________', j::text);
   r := t.como('recep@x', 'select count(*) from public.guides');
-  perform t.afirma('recepção lista guias', r = '2', r);
+  perform t.afirma('recepção lista guias', r = '3', r);
   r := t.como('semperfil@x', 'select count(*) from public.guides');
   perform t.afirma('usuário sem perfil não vê guias (RLS)', r = '0', r);
   r := t.como('anon', 'select count(*) from public.guides');
@@ -75,7 +77,7 @@ begin
   r := t.como('central@x', 'update public.guides set current_holder_name = ''X'' where id = ' || g1);
   perform t.afirma('cliente não escreve direto na tabela', r like 'ERRO:%permission denied%', r);
   r := t.e('recep@x', 'public.guias_custodia()');
-  perform t.afirma('lista da recepção sem dados do paciente', r not like '%771234%' and r not like '%55501%' and r like '%JPS •••234%', left(r, 200));
+  perform t.afirma('lista mostra o nome e nenhum outro dado pessoal', r like '%Jurema Brito%' and r not like '%patient_ref%' and r not like '%cpf%', left(r, 200));
 
   -- ============ 2. transferência: dono único, entrega e recebimento ============
   j := t.j('central@x', format('public.guia_despachar(%s, ''QUIMIO'')', g1));
@@ -161,7 +163,7 @@ begin
   perform t.afirma('Faturamento conclui a consulta', j -> 'guia' ->> 'current_status' = 'concluida', j::text);
 
   -- ============ 5. extravio, localização e pendência ============
-  g3 := (t.j('central@x', $q$public.guia_criar('X-300','XY 90001','consultation','particular')$q$) -> 'guia' ->> 'id')::bigint;
+  g3 := (t.j('central@x', $q$public.guia_criar('Xavier Ximenes','consultation','particular','X-300')$q$) -> 'guia' ->> 'id')::bigint;
   perform t.j('central@x', format('public.guia_despachar(%s, ''RECEPCAO'', ''1111'')', g3));
   perform t.j('recep@x', format('public.guia_receber(%s, ''2222'')', g3));
   r := t.e('recep@x', format('public.guia_reportar(%s, ''extravio'', ''x'')', g3));
@@ -193,7 +195,7 @@ begin
   perform public._sync_alertas(g3);
   select count(*) into n from public.guide_alerts where guide_id = g3 and kind = 'parada_longa' and resolved_at is null and severity = 'critico';
   perform t.afirma('parada longa fora da Central vira crítica', n = 1, n::text);
-  g4 := (t.j('central@x', $q$public.guia_criar('T-400','ZZ 40004','treatment','SUS',null,null,5)$q$) -> 'guia' ->> 'id')::bigint;
+  g4 := (t.j('central@x', $q$public.guia_criar('Tadeu Silva','treatment','SUS','T-400',null,null,5)$q$) -> 'guia' ->> 'id')::bigint;
   perform t.j('central@x', format('public.guia_despachar(%s, ''QUIMIO'', ''1111'')', g4));
   update public.guides set dispatched_at = now() - interval '5 hours', last_moved_at = now() - interval '5 hours' where id = g4;
   perform public._sync_alertas(g4);
@@ -258,14 +260,10 @@ begin
   r := t.e('recep@x', 'public.painel_resumo()');
   perform t.afirma('recepção não abre o painel do gestor', r like 'ERRO:%', r);
   j := t.j('gestor@x', 'public.painel_resumo()');
-  perform t.afirma('painel do gestor: indicadores', (j ->> 'extraviadas') = '1' and (j ->> 'em_transito') = '1' and (j ->> 'ativas') = '2', j::text);
+  perform t.afirma('painel do gestor: indicadores', (j ->> 'extraviadas') = '1' and (j ->> 'em_transito') = '1' and (j ->> 'ativas') = '3', j::text);
   r := t.e('gestor@x', format('public.guia_despachar(%s, ''CENTRAL'', ''5555'')', g4));
   perform t.afirma('gestor acompanha, não movimenta custódia', r like 'ERRO:%Seu perfil%', r);
-  j := t.j('gestor@x', format($q$public.guia_revelar_paciente(%s, 'conferência com a pasta')$q$, g1));
-  perform t.afirma('gestor revela a identificação (com motivo)', j ->> 'patient_ref' = 'JPS 771234', j::text);
-  perform t.afirma('revelação fica na auditoria', exists (select 1 from public.auditoria where acao = 'PACIENTE_REVELADO' and guide_id = g1));
-  r := t.e('recep@x', format($q$public.guia_revelar_paciente(%s, 'curiosidade')$q$, g1));
-  perform t.afirma('recepção não revela paciente', r like 'ERRO:%', r);
+  perform t.afirma('função de revelar paciente foi removida (nome já é o identificador)', to_regprocedure('public.guia_revelar_paciente(bigint,text)') is null);
   j := t.j('gestor@x', 'public.painel_produtividade(current_date - 1, current_date)');
   perform t.afirma('produtividade por usuário e setor', jsonb_array_length(j -> 'por_usuario') >= 4 and jsonb_array_length(j -> 'por_setor') >= 3, left(j::text, 200));
   j := t.j('gestor@x', 'public.painel_tempo_custodia(current_date - 1, current_date)');
@@ -274,7 +272,7 @@ begin
   perform t.afirma('gargalos: onde as guias travam', jsonb_array_length(j -> 'agora') = 4 and jsonb_array_length(j -> 'top_guias_paradas') >= 1, left(j::text, 200));
   perform t.afirma('custódia por pessoa', jsonb_array_length(t.j('gestor@x', 'public.painel_custodia_por_pessoa()')) >= 1);
   r := t.e('gestor@x', 'public.relatorio_movimentacoes(current_date - 1, current_date)');
-  perform t.afirma('relatório de movimentações sem identificação do paciente', r like '%session_consume%' and r not like '%771234%' and r not like '%90001%' and r like '%•••234%', left(r, 150));
+  perform t.afirma('relatório de movimentações identifica só pelo nome', r like '%session_consume%' and r like '%Jurema Brito%' and r not like '%patient_ref%', left(r, 150));
   r := t.e('central@x', 'public.painel_salvar_parametro(''inatividade_min'', ''20'')');
   perform t.afirma('só admin altera parâmetros', r like 'ERRO:%', r);
   perform t.afirma('admin altera parâmetro com validação', (t.j('admin@x', 'public.painel_salvar_parametro(''inatividade_min'', ''20'')') ->> 'ok') = 'true'
@@ -289,21 +287,22 @@ begin
   -- ============ 10. lote e etiquetas ============
   select count(*) into n from public.guides;
   j := t.j('central@x', $q$public.guia_importar('[
-      {"guide_number":"L-1","patient_ref":"AA 10001","guide_type":"consulta","payer_type":"SUS"},
-      {"guide_number":"L-2","patient_ref":"Joana da Silva","guide_type":"consulta","payer_type":"SUS"},
-      {"guide_number":"L-1","patient_ref":"AA 10002","guide_type":"consulta","payer_type":"SUS"},
-      {"guide_number":"L-3","patient_ref":"BB 10003","guide_type":"quimioterapia","payer_type":"Convênio","payer_name":"Bradesco","valid_until":"31/12/2099","total_sessions":"6"}]'::jsonb, true)$q$);
+      {"guide_number":"L-1","patient_name":"Ana Alves","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-2","patient_name":"Joana 123","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-1","patient_name":"Beatriz Lima","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-3","patient_name":"Bruno Barros","guide_type":"quimioterapia","payer_type":"Convênio","payer_name":"Bradesco","valid_until":"31/12/2099","total_sessions":"6"}]'::jsonb, true)$q$);
   perform t.afirma('simulação de lote valida linha a linha', (j ->> 'validas') = '2' and (j ->> 'com_erro') = '2', j::text);
   perform t.afirma('simulação não grava nada', (select count(*) from public.guides) = n);
-  j := t.j('central@x', $q$public.guia_importar('[{"guide_number":"L-1","patient_ref":"AA 10001","guide_type":"consulta","payer_type":"SUS"},
-      {"guide_number":"L-3","patient_ref":"BB 10003","guide_type":"tratamento","payer_type":"convenio","payer_name":"Bradesco","valid_until":"2099-12-31","total_sessions":6}]'::jsonb, false)$q$);
+  j := t.j('central@x', $q$public.guia_importar('[{"guide_number":"L-1","patient_name":"Ana Alves","guide_type":"consulta","payer_type":"SUS"},
+      {"guide_number":"L-3","patient_name":"Bruno Barros","guide_type":"tratamento","payer_type":"convenio","payer_name":"Bradesco","valid_until":"2099-12-31","total_sessions":6}]'::jsonb, false)$q$);
   perform t.afirma('importação grava e devolve códigos de pasta', (j ->> 'validas') = '2' and (select count(*) from public.guides) = n + 2 and j::text like '%folder_code%', j::text);
   j := t.j('central@x', format('public.guia_etiquetas(array[%s]::bigint[])', g4));
   perform t.afirma('etiqueta: QR só com o código da pasta', j -> 0 ->> 'qr' like 'CG:%' and j::text not like '%40004%', j::text);
   perform t.afirma('recepção não imprime etiquetas', t.e('recep@x', format('public.guia_etiquetas(array[%s]::bigint[])', g4)) like 'ERRO:%');
   j := t.j('quimio@x', format($q$public.guia_buscar('CG:%s')$q$, (select folder_code from public.guides where id = g4)));
   perform t.afirma('busca pelo QR da pasta', jsonb_array_length(j) = 1 and j -> 0 ->> 'guide_number' = 'T-400', j::text);
-  perform t.afirma('busca pelo número e pelo código mascarado', jsonb_array_length(t.j('quimio@x', $q$public.guia_buscar('t-400')$q$)) = 1 and jsonb_array_length(t.j('quimio@x', $q$public.guia_buscar('ZZ ••004')$q$)) = 1);
+  perform t.afirma('busca pelo nome (sem acento/caixa), parcial e pelo número', jsonb_array_length(t.j('quimio@x', $q$public.guia_buscar('Tádeu SILVA')$q$)) = 1 and jsonb_array_length(t.j('quimio@x', $q$public.guia_buscar('tadeu')$q$)) = 1 and jsonb_array_length(t.j('quimio@x', $q$public.guia_buscar('t-400')$q$)) = 1);
+  perform t.afirma('nome exato tem prioridade no ranking', (t.j('quimio@x', $q$public.guia_buscar('tadeu silva')$q$) -> 0 ->> 'rank') = '0');
 
   -- ============ 11. verificação em duas etapas ============
   insert into auth.mfa_factors (user_id, status) select id, 'verified' from auth.users where email = 'gestor@x';
@@ -323,6 +322,53 @@ begin
   perform t.afirma('fila de e-mails: assunto, destinatários, sem dados do paciente', jsonb_array_length(j) >= 1 and j -> 0 ->> 'assunto' like '%Controle de Guias%' and j::text not like '%771234%' and j::text not like '%90001%', left(j::text, 200));
   perform t.e('anon', format($q$public.integracao_marcar('segredo-de-teste-com-mais-de-24-chars', %s, true)$q$, j -> 0 ->> 'id'));
   perform t.afirma('e-mail marcado como enviado', (select email_status from public.guide_alerts where id = (j -> 0 ->> 'id')::bigint) = 'enviado');
+  perform t.afirma('e-mails e alertas não levam nome de paciente', j::text not ilike '%jurema%' and j::text not ilike '%tadeu%' and j::text not ilike '%carolina%');
+
+  -- ============ 13. lotes do Google Forms (destinatária externa, sem acesso ao sistema) ============
+  declare v_lote jsonb; v_esp int; v_msg text; v_n2 int;
+  begin
+    select count(*) into v_esp from (select 1 from public.guides where patient_search in ('jurema brito', 'carolina silvestre', 'tadeu silva') and current_status <> 'concluida'
+                                      group by patient_search having count(*) = 1) q;
+    v_lote := public._forms_ingerir_lote('forms-resp-0001-abcdef', 'Thalita', 'envio', array['Jurema Brito', 'Carolina Silvestre', 'Tadeu Silva']);
+    perform t.afirma('lote do Forms: 3 nomes para a Thalita gravados', (v_lote ->> 'ok') = 'true' and (v_lote ->> 'total') = '3' and (v_lote ->> 'duplicado') = 'false'
+                     and (v_lote ->> 'destinatario') = 'Thalita', v_lote::text);
+    perform t.afirma('lote vincula só quando há exatamente 1 guia ativa para o nome', (v_lote ->> 'vinculadas')::int = v_esp and v_esp >= 1
+                     and (v_lote ->> 'vinculadas')::int + (v_lote ->> 'sem_guia')::int = 3, v_lote::text || ' esperado ' || v_esp);
+    perform t.afirma('resposta ao Apps Script não devolve nomes', v_lote::text not ilike '%jurema%' and v_lote::text not ilike '%tadeu%');
+    v_lote := public._forms_ingerir_lote('forms-resp-0001-abcdef', 'thalita', 'envio', array['Jurema Brito', 'Carolina Silvestre', 'Tadeu Silva']);
+    perform t.afirma('reenvio com a mesma chave é idempotente', (v_lote ->> 'duplicado') = 'true' and (select count(*) from public.forms_lotes) = 1
+                     and (select count(*) from public.forms_lote_itens) = 3, v_lote::text);
+    begin perform public._forms_ingerir_lote('forms-resp-0002-abcdef', 'Maria', 'envio', array['Jurema Brito']); v_msg := 'sem erro';
+    exception when others then v_msg := sqlerrm; end;
+    perform t.afirma('destinatária fora da lista é recusada', v_msg like '%não autorizada%', v_msg);
+    v_lote := public._forms_ingerir_lote('forms-resp-0003-abcdef', 'THALITA', 'recebimento', array['Jurema Brito', 'Jose 123', 'jurema  brito']);
+    perform t.afirma('nome inválido ou repetido é rejeitado por posição; o resto grava', (v_lote ->> 'gravados') = '1' and jsonb_array_length(v_lote -> 'rejeitados_posicoes') = 2
+                     and v_lote::text not ilike '%jose%', v_lote::text);
+    begin perform public._forms_ingerir_lote('forms-resp-0004-abcdef', 'Thalita', 'envio', array['123', '']); v_msg := 'sem erro';
+    exception when others then v_msg := sqlerrm; end;
+    perform t.afirma('lote sem nenhum nome válido não é gravado', v_msg like '%Nenhum nome válido%' and not exists (select 1 from public.forms_lotes where chave = 'forms-resp-0004-abcdef'), v_msg);
+    r := t.e('anon', $q$public._forms_ingerir_lote('forms-resp-0005-abcdef','Thalita','envio',array['Ana Alves'])$q$);
+    perform t.afirma('anon não executa a ingestão', r like 'ERRO:%permission denied%', r);
+    r := t.e('central@x', $q$public._forms_ingerir_lote('forms-resp-0005-abcdef','Thalita','envio',array['Ana Alves'])$q$);
+    perform t.afirma('usuário autenticado também não (só service_role)', r like 'ERRO:%permission denied%', r);
+    r := t.como('central@x', 'select count(*) from public.forms_lotes');
+    perform t.afirma('cliente não lê tabelas de lote direto', r like 'ERRO:%permission denied%', r);
+    r := t.como('anon', 'select count(*) from public.forms_lote_itens');
+    perform t.afirma('anon não lê itens de lote', r like 'ERRO:%permission denied%', r);
+    r := t.e('recep@x', 'public.lotes_listar()');
+    perform t.afirma('recepção não vê lotes', r like 'ERRO:%Seu perfil%', r);
+    j := t.j('central@x', 'public.lotes_listar()');
+    perform t.afirma('Central vê lotes com o vínculo da guia', jsonb_array_length(j) = 2 and j::text like '%Thalita%' and j::text like '%Jurema Brito%', left(j::text, 300));
+    perform t.afirma('auditoria dos lotes não contém nomes', not exists (select 1 from public.auditoria where acao in ('LOTE_FORMS', 'GUIA_LOTE_FORMS') and detalhes::text ~* 'jurema|carolina|tadeu')
+                     and exists (select 1 from public.auditoria where acao = 'LOTE_FORMS'));
+    begin update public.forms_lotes set destinatario = 'Outra'; v_msg := 'sem erro'; exception when others then v_msg := sqlerrm; end;
+    perform t.afirma('lotes são imutáveis', v_msg like '%imutável%', v_msg);
+    update public.parametros set valor = 'false' where chave = 'forms_ativo';
+    begin perform public._forms_ingerir_lote('forms-resp-0006-abcdef', 'Thalita', 'envio', array['Ana Alves']); v_msg := 'sem erro'; exception when others then v_msg := sqlerrm; end;
+    update public.parametros set valor = 'true' where chave = 'forms_ativo';
+    perform t.afirma('integração pode ser desligada (forms_ativo)', v_msg like '%desativada%', v_msg);
+  end;
+
   perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada());
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

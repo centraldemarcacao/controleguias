@@ -17,9 +17,9 @@ no mesmo padrão do Livro de Protocolo Eletrônico. Veja `CLAUDE.md` para conven
 | Quimio | — | Ciclo de sessões (`total/used/remaining`), validade, pagador SUS/convênio, check-in/baixa por sessão, custódia do ciclo na Quimio, saldo zerado → `aguardando_retorno` |
 | Alertas | SLA de protocolo | `_alertas_calculados` (11 tipos: trânsito parado, SLA do setor, sessão sem baixa, ciclo parado, saldo zerado/baixo, vencimento, parada longa, extravio suspeito, fim de turno sem retorno) + `pg_cron` a cada 15 min, push e e-mail |
 | Conciliação | — | Status `extraviada_suspeita`, fila de fim de turno (último recebedor, tempo parado), fechamento de turno, export XLSX/CSV |
-| LGPD | Descrição do documento fora de avisos | `patient_ref` (iniciais + matrícula) **ilegível ao cliente**; só `patient_mask`; revelar exige motivo e é auditado |
+| LGPD | Descrição do documento fora de avisos | **Identificação só pelo nome** (`patient_name`; sem matrícula/CPF/diagnóstico, validado no banco). Nome visível apenas a usuários com perfil; `anon` nunca lê. E-mails/push levam só número da guia. `guia_revelar_paciente` foi removida. |
 | Painéis | Produtividade/SLA | Produtividade por setor/usuário, tempo médio de custódia (média/mediana/P90), gargalos, custódia por pessoa, "Quem está com o quê" com filtros |
-| Frontend | Livro/fichas | Operação Rápida (busca por nº/QR/código mascarado, botões grandes, modal com PIN/assinatura), Cadastro/Lote (CSV e XLSX, etiqueta com QR), Auditoria & Fechamento |
+| Frontend | Livro/fichas | Operação Rápida (busca por NOME (ou nº/QR), botões grandes, modal com PIN/assinatura), Cadastro/Lote (CSV e XLSX, etiqueta com QR), Auditoria & Fechamento |
 | Removido | Fotos (Storage), backup de fotos, tipos de documento, delegação | — |
 | Reaproveitado | `assinatura.js`, `qr.js`, `xlsx.js`, `avisos.js`, `tema.js`, `icones.js`, Edge Function `enviar-push`, MFA, PIN bcrypt, auditoria com hash, `build_site.py`, backup cifrado, `gerar_instalacao.py`, harness E2E |
 | Visual | `#1f4e6e` | Azul-marinho `#0d3b66`, temas claro/escuro/automático |
@@ -46,8 +46,9 @@ No **SQL Editor** do projeto novo (plano gratuito), um arquivo por vez, **sempre
 5. `supabase/05_lote_etiquetas.sql` — importação em lote e etiquetas
 6. `supabase/06_mfa.sql` — verificação em duas etapas
 7. `supabase/07_push_integracao.sql` — avisos no aparelho e fila de e-mail
+8. `supabase/08_forms_lotes.sql` — lotes recebidos do Google Forms (`_forms_ingerir_lote`, `lotes_listar`)
 
-> Atalho: cole `supabase/instalacao_completa.sql` (é a concatenação 1→7, gerada por `python3 scripts/gerar_instalacao.py`).
+> Atalho: cole `supabase/instalacao_completa.sql` (é a concatenação 1→8, gerada por `python3 scripts/gerar_instalacao.py`).
 
 Depois:
 
@@ -88,5 +89,10 @@ Participantes: **Central de Guias**, **Recepção**, **Quimioterapia**, um **ges
 **Dia 6 — Auditoria e gestão:** abrir a linha do tempo de 3 guias e conferir "cadeia íntegra"; revisar produtividade, tempo médio de custódia e gargalos; revisar a trilha global.
 **Dia 7 — Fechamento do piloto:** comparar guias físicas × sistema (inventário completo); coletar tempo por operação (meta: 2 cliques / <20 s); listar dificuldades; decidir parâmetros finais (PIN obrigatório? assinatura? SLAs?).
 
-**Critérios de sucesso:** 100% das guias físicas localizadas conforme o sistema; nenhuma transferência fora do sistema; zero dado pessoal além de iniciais + matrícula nas telas e e-mails; alertas relevantes (poucos falsos positivos); equipes dispostas a continuar.
+**Critérios de sucesso:** 100% das guias físicas localizadas conforme o sistema; nenhuma transferência fora do sistema; zero dado pessoal além do nome nas telas e nenhum nome em e-mails/push; alertas relevantes (poucos falsos positivos); equipes dispostas a continuar.
 **Se algo falhar:** não improvise no banco de produção; anote guia/hora/usuário, exporte o relatório de movimentações e acione a TI (restauração: backup cifrado `gpg -d … | pg_restore`).
+
+
+## Refatoração LGPD / Google Forms (v8)
+Detalhes, configuração, checklist e rollback: **`integracoes/google-forms/LEIAME.md`**.
+Resumo: busca e controle pelo **nome**; Thalita acessa **apenas o Google Forms**; Forms → Apps Script (HMAC-SHA256) → Edge Function `forms-lote` → RPC `_forms_ingerir_lote` (só `service_role`).

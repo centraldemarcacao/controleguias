@@ -11,7 +11,9 @@
 --  3. guide_movements é append-only (trigger bloqueia UPDATE/DELETE/TRUNCATE) e cada linha encadeia o hash da anterior.
 --  4. Ciclo de quimioterapia: a guia de tratamento fica em CUSTÓDIA DE CICLO na Quimio, com check-in e baixa por sessão,
 --     sem voltar à Central a cada ida.
---  5. LGPD: patient_ref (iniciais + matrícula) não é legível pelo cliente; as telas usam patient_mask.
+--  5. LGPD (minimização): a guia é identificada pelo NOME do paciente (patient_name) e pelo código de pasta gerado pelo sistema.
+--     Não se guarda matrícula, CPF, iniciais, diagnóstico nem outro dado pessoal. Só quem tem perfil ativo lê o nome
+--     (anon nunca lê); e-mails/push/alertas levam apenas o código da guia, nunca o nome.
 --
 -- Ações além das 8 pedidas: session_checkin (check-in da sessão), mark_found (localização de guia suspeita) e
 -- dispatch_cancel (despacho errado desfeito pelo remetente antes de ser recebido). Status extra: no_faturamento.
@@ -39,30 +41,21 @@ begin
   return s;
 end $$;
 
--- identificador operacional do paciente: INICIAIS + MATRÍCULA (ex.: "MSA 004821"). Nada de nome completo/CPF.
-create or replace function public._validar_patient_ref(p text) returns text
+-- Normalização para busca: minúsculas, sem acentos, espaços colapsados (imutável, usada em coluna gerada)
+create or replace function public._norm_nome(p text) returns text language sql immutable as $$
+  select btrim(regexp_replace(lower(translate(coalesce(p, ''),
+    'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑáàâãäéèêëíìîïóòôõöúùûüçñ', 'AAAAAEEEEIIIIOOOOOUUUUCNaaaaaeeeeiiiiooooouuuucn')), '\s+', ' ', 'g')) $$;
+
+-- Nome do paciente (única identificação pessoal guardada): 2 a 120 caracteres, só letras, espaço, apóstrofo, hífen e ponto.
+-- Recusa dígitos (CPF, matrícula, telefone) e anotações. Devolve o nome com espaços normalizados e capitalização preservada.
+create or replace function public._validar_nome_paciente(p text) returns text
 language plpgsql immutable as $$
-declare v text := upper(btrim(regexp_replace(coalesce(p, ''), '\s+', ' ', 'g'))); t1 text; t2 text;
+declare v text := btrim(regexp_replace(coalesce(p, ''), '\s+', ' ', 'g'));
 begin
-  t1 := split_part(v, ' ', 1); t2 := split_part(v, ' ', 2);
-  if length(v) > 40 or v = '' or split_part(v, ' ', 3) <> '' or t2 = ''
-     or t1 !~ '^[[:alpha:]]{1,5}(\.[[:alpha:]]{1,5}){0,4}\.?$' or t2 !~ '^[[:alnum:]./-]{3,20}$' or t2 !~ '\d' then
-    raise exception 'Identificação do paciente inválida: informe só as INICIAIS e a MATRÍCULA/PRONTUÁRIO (ex.: MSA 004821). Nome completo e CPF não são aceitos.';
-  end if;
-  if regexp_replace(v, '\D', '', 'g') ~ '^\d{11}$' or v ~ '(^|\D)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(\D|$)' then
-    raise exception 'A identificação parece conter um CPF. Informe só as iniciais e a matrícula/prontuário.';
+  if length(v) < 3 or length(v) > 120 or v !~ '^[[:alpha:]][[:alpha:]'' .-]*$' or v !~ '[[:alpha:]]{2}' then
+    raise exception 'Nome do paciente inválido: informe somente o nome (letras), sem números, CPF, matrícula ou observações.';
   end if;
   return v;
-end $$;
-
--- versão para telas: iniciais + matrícula mascarada ("MSA ••••821")
-create or replace function public._mask_ref(p text) returns text
-language plpgsql immutable as $$
-declare t1 text; t2 text;
-begin
-  if p is null then return null; end if;
-  t1 := split_part(p, ' ', 1); t2 := split_part(p, ' ', 2);
-  return t1 || ' ' || repeat('•', greatest(length(t2) - 3, 0)) || right(t2, 3);
 end $$;
 
 create or replace function public._validar_assinatura(p text) returns text
@@ -93,12 +86,27 @@ language sql immutable as $$
 -- ---------------------------------------------------------------------
 -- 2. TABELAS
 -- ---------------------------------------------------------------------
+-- Banco criado com a versão anterior (iniciais + matrícula): sem guias, troca as colunas; com guias, exige migração manual.
+do $$
+begin
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'guides' and column_name = 'patient_ref') then
+    if exists (select 1 from public.guides) then
+      raise exception 'Já existem guias no formato antigo (patient_ref). Migre manualmente: informe o nome de cada paciente antes de aplicar esta versão.';
+    end if;
+    drop view if exists public.v_guias_custodia;
+    alter table public.guides drop column patient_mask, drop column patient_ref;
+    alter table public.guides add column patient_name text not null;
+    alter table public.guides add column patient_search text generated always as (public._norm_nome(patient_name)) stored;
+  end if;
+end $$;
+drop function if exists public.guia_revelar_paciente(bigint, text);
+
 create table if not exists public.guides (
   id                     bigint generated always as identity primary key,
   guide_number           text not null unique check (guide_number ~ '^[A-Z0-9][A-Z0-9./-]{2,39}$'),
   folder_code            text not null unique default public._novo_codigo_pasta() check (folder_code ~ '^[A-Z0-9]{8}$'),
-  patient_ref            text not null,                          -- iniciais + matrícula; NUNCA legível pelo cliente
-  patient_mask           text generated always as (public._mask_ref(patient_ref)) stored,
+  patient_name           text not null check (length(patient_name) between 3 and 120),   -- única identificação do paciente (LGPD)
+  patient_search         text generated always as (public._norm_nome(patient_name)) stored,
   guide_type             text not null check (guide_type in ('consultation', 'treatment')),
   payer_type             text not null check (payer_type in ('SUS', 'convenio', 'particular')),
   payer_name             text check (payer_name is null or length(btrim(payer_name)) between 2 and 60),
@@ -141,6 +149,7 @@ create table if not exists public.guides (
   check (open_session_at is null or cycle_custody)
 );
 create index if not exists ix_guides_status  on public.guides(current_status);
+create index if not exists ix_guides_nome    on public.guides(patient_search text_pattern_ops);
 create index if not exists ix_guides_setor   on public.guides(current_sector_id, current_status);
 create index if not exists ix_guides_valid   on public.guides(valid_until) where current_status <> 'concluida';
 create index if not exists ix_guides_moved   on public.guides(last_moved_at);
@@ -284,7 +293,7 @@ drop trigger if exists trg_alert_guarda on public.guide_alerts;
 create trigger trg_alert_guarda before update on public.guide_alerts for each row execute function public._alert_guarda();
 
 -- ---------------------------------------------------------------------
--- 4. RLS E PRIVILÉGIOS (patient_ref fora do alcance do cliente)
+-- 4. RLS E PRIVILÉGIOS (só perfil ativo lê; anon nunca)
 -- ---------------------------------------------------------------------
 alter table public.guides           enable row level security;
 alter table public.guide_movements  enable row level security;
@@ -302,7 +311,7 @@ drop policy if exists alert_ler on public.guide_alerts;
 create policy alert_ler on public.guide_alerts for select to authenticated using (public.meu_papel() is not null);
 
 revoke all on public.guides, public.guide_movements, public.guide_signatures, public.guide_alerts from anon, authenticated;
-grant select (id, guide_number, folder_code, patient_mask, guide_type, payer_type, payer_name, valid_until, total_sessions, used_sessions,
+grant select (id, guide_number, folder_code, patient_name, patient_search, guide_type, payer_type, payer_name, valid_until, total_sessions, used_sessions,
               remaining_sessions, current_status, current_sector_id, current_holder_name, current_holder_user_id, dispatch_to_sector_id,
               dispatched_at, dispatched_by_name, dispatch_is_return, return_to_sector_id, cycle_custody, open_session_at, last_session_at,
               missing_since, last_moved_at, closed_at, created_at, created_by) on public.guides to authenticated;
@@ -311,8 +320,9 @@ grant select on public.guide_movements, public.guide_signatures, public.guide_al
 -- ---------------------------------------------------------------------
 -- 5. VISÃO DA CUSTÓDIA ("quem está com o quê"), sem dados do paciente
 -- ---------------------------------------------------------------------
-create or replace view public.v_guias_custodia with (security_invoker = true) as
-select g.id, g.guide_number, g.folder_code, g.patient_mask, g.guide_type, g.payer_type, g.payer_name, g.valid_until,
+drop view if exists public.v_guias_custodia;
+create view public.v_guias_custodia with (security_invoker = true) as
+select g.id, g.guide_number, g.folder_code, g.patient_name, g.patient_search, g.guide_type, g.payer_type, g.payer_name, g.valid_until,
        g.total_sessions, g.used_sessions, g.remaining_sessions, g.current_status,
        g.current_sector_id, s.code as sector_code, s.name as sector_name,
        g.current_holder_name, g.current_holder_user_id,
@@ -411,15 +421,16 @@ create or replace function public._criar_guia(
   a public.perfis, p_numero text, p_paciente text, p_tipo text, p_pagador text, p_pagador_nome text,
   p_validade date, p_sessoes int, p_metodo text, p_notas text) returns public.guides
 language plpgsql security definer set search_path = public, extensions as $$
-declare v_num text := upper(btrim(coalesce(p_numero, ''))); v_ref text; g public.guides%rowtype; v_central bigint; v_sess int;
+declare v_num text := upper(btrim(coalesce(p_numero, ''))); v_ref text; g public.guides%rowtype; v_central bigint; v_sess int; v_pasta text;
 begin
-  if v_num !~ '^[A-Z0-9][A-Z0-9./-]{2,39}$' then
+  v_pasta := public._novo_codigo_pasta();
+  if v_num = '' then v_num := 'S-' || v_pasta;      -- número do papel é opcional: o sistema gera o identificador
+  elsif v_num !~ '^[A-Z0-9][A-Z0-9./-]{2,39}$' then
     raise exception 'Número da guia inválido (3 a 40 caracteres: letras, números, ponto, barra ou hífen).';
   end if;
-  v_ref := public._validar_patient_ref(p_paciente);
+  v_ref := public._validar_nome_paciente(p_paciente);
   if p_tipo not in ('consultation', 'treatment') then raise exception 'Tipo da guia inválido (consulta ou tratamento).'; end if;
   if p_pagador not in ('SUS', 'convenio', 'particular') then raise exception 'Origem do pagamento inválida (SUS, convênio ou particular).'; end if;
-  if p_pagador = 'convenio' and coalesce(btrim(p_pagador_nome), '') = '' then raise exception 'Informe o nome do convênio.'; end if;
   if p_validade is not null and p_validade < public._hoje() then
     raise exception 'A validade (%) já passou.', public._fmt_data(p_validade);
   end if;
@@ -429,9 +440,9 @@ begin
     raise exception 'Já existe uma guia com o número %.', v_num;
   end if;
   select id into v_central from public.sectors where code = 'CENTRAL';
-  insert into public.guides (guide_number, patient_ref, guide_type, payer_type, payer_name, valid_until, total_sessions,
+  insert into public.guides (guide_number, folder_code, patient_name, guide_type, payer_type, payer_name, valid_until, total_sessions,
                              current_status, current_sector_id, current_holder_name, current_holder_user_id, created_by)
-  values (v_num, v_ref, p_tipo, p_pagador, nullif(btrim(p_pagador_nome), ''), p_validade, v_sess,
+  values (v_num, v_pasta, v_ref, p_tipo, p_pagador, nullif(btrim(p_pagador_nome), ''), p_validade, v_sess,
           'na_central', v_central, a.nome, a.user_id, a.user_id)
   returning * into g;
   perform public._registrar_mov(g, 'create', null, v_central, null, null, a.nome, a.user_id, a, 0, p_metodo, null, p_notas, 'na_central', a.nome);
@@ -440,7 +451,7 @@ begin
 end $$;
 
 create or replace function public.guia_criar(
-  p_guide_number text, p_patient_ref text, p_guide_type text, p_payer_type text, p_payer_name text default null,
+  p_patient_name text, p_guide_type text, p_payer_type text, p_guide_number text default null, p_payer_name text default null,
   p_valid_until date default null, p_total_sessions int default null, p_pin text default null, p_notas text default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare a public.perfis%rowtype := public._exigir_perfil(array['central_guias']); c record; g public.guides%rowtype;
@@ -448,7 +459,7 @@ begin
   if public.meu_setor_codigo() <> 'CENTRAL' then raise exception 'Só a Central de Guias abre guias.'; end if;
   select * into c from public._confirmar(a.user_id, p_pin, false);
   if c.erro is not null then return jsonb_build_object('ok', false, 'erro', c.erro); end if;
-  g := public._criar_guia(a, p_guide_number, p_patient_ref, p_guide_type, p_payer_type, p_payer_name, p_valid_until, p_total_sessions, c.metodo, p_notas);
+  g := public._criar_guia(a, p_guide_number, p_patient_name, p_guide_type, p_payer_type, p_payer_name, p_valid_until, p_total_sessions, c.metodo, p_notas);
   return jsonb_build_object('ok', true, 'guia', public._guia_json(g.id));
 end $$;
 
@@ -784,33 +795,21 @@ begin
   return jsonb_build_object('ok', true, 'guia', public._guia_json(g.id));
 end $$;
 
--- identificação completa do paciente (iniciais + matrícula): só Central/gestor/admin, com motivo e trilha
-create or replace function public.guia_revelar_paciente(p_guide bigint, p_motivo text) returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare a public.perfis%rowtype := public._exigir_perfil(array['central_guias', 'gestor', 'admin']); g public.guides%rowtype;
-begin
-  if length(btrim(coalesce(p_motivo, ''))) < 5 then raise exception 'Informe o motivo (mínimo 5 caracteres).'; end if;
-  select * into g from public.guides where id = p_guide;
-  if not found then raise exception 'Guia não encontrada.'; end if;
-  perform public._auditar(a.user_id, a.nome, 'PACIENTE_REVELADO', g.id, jsonb_build_object('guia', g.guide_number, 'motivo', btrim(p_motivo)));
-  return jsonb_build_object('ok', true, 'patient_ref', g.patient_ref);
-end $$;
-
 -- ---------------------------------------------------------------------
 -- 14. LEITURA (security invoker: a RLS vale; nada de dados do paciente)
 -- ---------------------------------------------------------------------
 create or replace function public.guia_buscar(p_q text, p_limite int default 20) returns jsonb
 language plpgsql stable set search_path = public as $$
 declare v text := upper(btrim(regexp_replace(coalesce(p_q, ''), '^(CG:|CG-)', '', 'i')));
-        v_m text := replace(replace(upper(btrim(coalesce(p_q, ''))), '%', ''), '_', '');
+        v_n text := replace(replace(public._norm_nome(p_q), '%', ''), '_', '');
 begin
   if public.meu_papel() is null then raise exception 'Acesso negado.' using errcode = '42501'; end if;
-  if length(v) < 3 then return '[]'::jsonb; end if;
+  if length(v) < 3 or length(v_n) < 3 then return '[]'::jsonb; end if;
   return coalesce((select jsonb_agg(to_jsonb(x) order by x.rank, x.horas_parada desc) from (
     select v2.*, (v2.limite_horas is not null and v2.horas_parada > v2.limite_horas) as sla_estourado,
-           case when v2.folder_code = v then 0 when v2.guide_number = v then 1 when v2.guide_number like v || '%' then 2 else 3 end as rank
+           case when v2.patient_search = v_n then 0 when v2.patient_search like v_n || '%' then 1 when v2.folder_code = v then 2 else 3 end as rank
       from public.v_guias_custodia v2
-     where v2.folder_code = v or v2.guide_number like '%' || v || '%' or upper(v2.patient_mask) like '%' || v_m || '%'
+     where v2.patient_search like '%' || v_n || '%' or v2.folder_code = v or v2.guide_number = v
      order by rank, v2.horas_parada desc
      limit greatest(1, least(coalesce(p_limite, 20), 50))) x), '[]'::jsonb);
 end $$;
@@ -820,7 +819,7 @@ language plpgsql stable set search_path = public as $$
 declare f jsonb := coalesce(p_filtros, '{}'::jsonb);
         v_tipo text := nullif(f ->> 'tipo', ''); v_setor text := nullif(upper(f ->> 'setor'), ''); v_status text := nullif(f ->> 'status', '');
         v_venc int := nullif(f ->> 'venc_dias', '')::int; v_sla boolean := coalesce((f ->> 'sla')::boolean, false);
-        v_saldo text := nullif(f ->> 'saldo', ''); v_q text := nullif(upper(btrim(f ->> 'q')), '');
+        v_saldo text := nullif(f ->> 'saldo', ''); v_q text := nullif(upper(btrim(f ->> 'q')), ''); v_qn text := nullif(public._norm_nome(f ->> 'q'), '');
         v_inc boolean := coalesce((f ->> 'incluir_concluidas')::boolean, false);
         v_lim int := greatest(1, least(coalesce(nullif(f ->> 'limite', '')::int, 300), 2000));
         v_baixo int := coalesce(nullif(public._param('saldo_baixo_sessoes', '1'), '')::int, 1);
@@ -837,7 +836,7 @@ begin
        and (v_venc is null or (v.dias_para_vencer is not null and v.dias_para_vencer <= v_venc and v.current_status <> 'concluida'))
        and (v_saldo is null or (v.guide_type = 'treatment' and ((v_saldo = 'zerado' and v.remaining_sessions = 0)
               or (v_saldo = 'baixo' and v.remaining_sessions <= v_baixo))))
-       and (v_q is null or v.guide_number like '%' || v_q || '%' or v.folder_code = v_q or upper(v.patient_mask) like '%' || v_q || '%'
+       and (v_q is null or v.patient_search like '%' || v_qn || '%' or v.guide_number like '%' || v_q || '%' or v.folder_code = v_q
             or upper(v.current_holder_name) like '%' || v_q || '%')
   ), filtrada as (select * from base where not v_sla or sla_estourado),
   pagina as (select * from filtrada order by sla_estourado desc, (current_status = 'extraviada_suspeita') desc, alertas_abertos desc, horas_parada desc, id limit v_lim)

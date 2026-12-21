@@ -15,17 +15,18 @@ e infraestrutura. Plano **gratuito** do Supabase/GitHub: não adotar nada pago s
 - **Conciliação diária:** `extraviada_suspeita` + fila de fim de turno (`conciliacao_fila`, `turno_fechar`).
 - `guide_movements`, `guide_signatures`, `auditoria`, `turno_fechamentos` são **append-only** (triggers); guias nunca sofrem DELETE.
   Cadeia de hash por guia (`guide_movements.prev_hash/hash`) e global (`auditoria`).
-- **LGPD:** nunca nome completo, CPF ou diagnóstico. `patient_ref` = INICIAIS + MATRÍCULA (validado), **não legível** pelo
-  `authenticated`; as telas usam `patient_mask` (ex.: `JPS •••234`). Revelar exige `guia_revelar_paciente(motivo)` (auditado).
-  E-mails/push só levam número da guia e código mascarado.
+- **LGPD:** identificação só pelo **nome** (`patient_name`, `patient_search` normalizado); nunca CPF, matrícula ou diagnóstico
+  (validado em `_validar_nome_paciente`). `anon` não lê nada; só perfis veem o nome. E-mails/push levam só o número da guia.
+- **Forms:** destinatário externo (Thalita) só usa o Google Forms → Apps Script → Edge Function `forms-lote` (HMAC) → `_forms_ingerir_lote`
+  (service_role). Parâmetros `forms_ativo`/`forms_destinatarios` só pelo SQL Editor. Ver `integracoes/google-forms/LEIAME.md`.
 
 ## Estrutura
 - `web/` — PWA em HTML/CSS/JS puros (CSP estrita: **sem estilo/handler inline**, sem bibliotecas). `app.js` (núcleo, Operação
   Rápida, Quem está com o quê, Alertas), `painel.js` (Cadastro/Lote, Auditoria & Fechamento, Gestão), módulos reutilizados:
   `assinatura.js`, `qr.js`, `xlsx.js` (gerador), `avisos.js`, `tema.js`, `icones.js`. O frontend **só usa RPCs** (nunca lê tabela).
   Argumentos das RPCs têm prefixo `p_` (ex.: `guias_custodia({p_filtros})`).
-- `supabase/` — `schema.sql`, `02_guias.sql` … `07_push_integracao.sql` (migrações **idempotentes**, nesta ordem),
-  `verificar_instalacao.sql`, `instalacao_completa.sql` (**gerado**: `python3 scripts/gerar_instalacao.py`), `functions/enviar-push`.
+- `supabase/` — `schema.sql`, `02_guias.sql` … `08_forms_lotes.sql` (migrações **idempotentes**, nesta ordem),
+  `verificar_instalacao.sql`, `instalacao_completa.sql` (**gerado**: `python3 scripts/gerar_instalacao.py`), `functions/enviar-push`, `functions/forms-lote`.
 - Toda escrita passa por RPC `SECURITY DEFINER`; `authenticated` não tem INSERT/UPDATE/DELETE em tabela. `_travar_permissoes()`
   roda no fim de cada migração (revoga tudo e reconcede só o permitido; helpers com `_` ficam fechados, exceto a allowlist).
 - `scripts/` — `build_site.py` (gera `dist/`, injeta CSP/config, recusa chave `service_role`), `gerar_instalacao.py`,
@@ -35,7 +36,7 @@ e infraestrutura. Plano **gratuito** do Supabase/GitHub: não adotar nada pago s
 
 ## Comandos
 ```bash
-# Banco (PostgreSQL 15+ local, banco descartável): aplica as 7 migrações 2x e roda ~105 asserções. Termina com "TODOS OS TESTES PASSARAM".
+# Banco (PostgreSQL 15+ local, banco descartável): aplica as 8 migrações 2x e roda ~105 asserções. Termina com "TODOS OS TESTES PASSARAM".
 bash supabase/tests/run_local.sh
 python3 scripts/gerar_instalacao.py --check          # instalacao_completa.sql atualizado?
 for f in web/*.js; do node --check "$f"; done        # sintaxe do JS
