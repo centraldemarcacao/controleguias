@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 SQL = Path(__file__).resolve().parent.parent / "supabase"
-ARQUIVOS = ["schema.sql", "02_guias.sql", "03_alertas_conciliacao.sql", "04_painel_gestor.sql", "05_lote_etiquetas.sql", "06_mfa.sql", "07_push_integracao.sql", "08_forms_lotes.sql"]
+ARQUIVOS = ["schema.sql", "02_guias.sql", "03_alertas_conciliacao.sql", "04_painel_gestor.sql", "05_lote_etiquetas.sql", "06_mfa.sql", "07_push_integracao.sql", "08_forms_lotes.sql", "09_convenios_sync.sql"]
 SAIDA = SQL / "instalacao_completa.sql"
 
 

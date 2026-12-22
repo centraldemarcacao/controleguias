@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DB=${1:-controle_guias_teste}
-ARQ=(schema.sql 02_guias.sql 03_alertas_conciliacao.sql 04_painel_gestor.sql 05_lote_etiquetas.sql 06_mfa.sql 07_push_integracao.sql 08_forms_lotes.sql)
+ARQ=(schema.sql 02_guias.sql 03_alertas_conciliacao.sql 04_painel_gestor.sql 05_lote_etiquetas.sql 06_mfa.sql 07_push_integracao.sql 08_forms_lotes.sql 09_convenios_sync.sql)
 psql -v ON_ERROR_STOP=1 -qc "drop database if exists $DB" postgres 2>/dev/null
 psql -v ON_ERROR_STOP=1 -qc "create database $DB" postgres
 psql -v ON_ERROR_STOP=1 -q -d "$DB" -f tests/00_stubs_supabase.sql >/dev/null

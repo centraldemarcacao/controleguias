@@ -76,21 +76,38 @@ with sync_playwright() as pw:
     page.on("console", lambda m: problemas.append(f"console {m.type}: {m.text}") if m.type in ("error", "warning") and "Failed to load resource" not in m.text else None)
     page.on("response", lambda r: print("   HTTP", r.status, r.url, r.text()[:200]) if r.status >= 400 and "/rest/" in r.url else None)
     page.on("pageerror", lambda e: problemas.append(f"pageerror: {e}"))
-    page.add_init_script("window.print = () => { window.__imprimiu = (window.__imprimiu || 0) + 1; };")
+    pass
 
     # ---------- 1. Central: cadastra guia de tratamento ----------
     login(page, "central"); ok("login Central")
     assert page.locator("#nav [data-aba=cadastro]").count() == 1 and page.locator("#nav [data-aba=gestao]").count() == 0
     aba(page, "cadastro")
     f = "#cd-form"
-    page.fill(f"{f} [name=num]", "G-E2E-001"); page.fill(f"{f} [name=ref]", "Quitéria Xavier Weber"); page.select_option(f"{f} [name=tipo]", "treatment")
+    open("/tmp/e2e_sync.log", "w").close()
+    assert page.locator("#aba-cadastro [data-ico=imprimir], #aba-cadastro #cd-etq, #etiquetas").count() == 0, "não deve haver impressão na criação"
+    assert page.locator(f"{f} input:visible").count() == 2 or page.locator(f"{f} input[name=num]:visible").count() == 0, "campos extras devem ficar recolhidos"
+    page.fill(f"{f} [name=ref]", "Quitéria Xavier Weber"); page.select_option(f"{f} [name=conv]", label="SUS"); page.select_option(f"{f} [name=local]", "CENTRAL")
+    page.click(f"{f} summary")
+    page.fill(f"{f} [name=num]", "G-E2E-001"); page.select_option(f"{f} [name=tipo]", "treatment")
     page.fill(f"{f} [name=sess]", "2"); page.fill(f"{f} [name=val]", "2027-06-30"); page.fill(f"{f} [name=pin]", "1111")
-    page.click(f"{f} button[type=submit]"); page.locator("#toast:not([hidden])").wait_for()
+    page.click(f"{f} button[type=submit]"); page.locator("#toast:has-text('e-mail enviado')").wait_for(timeout=10000)
     assert "G-E2E-001" in page.inner_text("#toast"), page.inner_text("#toast")
-    page.wait_for_timeout(500); assert page.locator("#etiquetas .etq").count() == 1, "etiqueta não gerada"
-    assert page.evaluate("window.__imprimiu") >= 1
     pasta = psql("select folder_code from guides where guide_number='G-E2E-001'"); assert len(pasta) == 8
-    ok(f"cadastro + etiqueta com QR (pasta {pasta})")
+    assert psql("select convenio_id is not null from guides where guide_number='G-E2E-001'") == "t"
+    log = open("/tmp/e2e_sync.log").read()
+    assert "planilha_criar" in log and "Quitéria Xavier Weber" in log and "email_criar" in log, log[:400]
+    assert psql("select count(*) from sync_fila where status='enviado'") == "2"
+    ok(f"cadastro enxuto (nome + convênio + local) sem impressão; planilha e e-mail sincronizados (pasta {pasta})")
+    # convênios: criar, desativar (some do cadastro) e excluir
+    aba(page, "convenios"); page.locator("#cv-novo").wait_for(); page.click("#cv-novo"); page.fill("#ac-nome", "Plano E2E"); confirmar(page)
+    page.wait_for_timeout(600); assert "Plano E2E" in page.inner_text("#aba-convenios")
+    page.once("dialog", lambda d: d.accept())
+    page.locator("#aba-convenios tr:has-text('Plano E2E') [data-at]").click(); page.wait_for_timeout(600)
+    aba(page, "cadastro"); page.wait_for_timeout(500); assert "Plano E2E" not in page.locator("#cd-form [name=conv]").inner_text(), "convênio desativado ainda aparece"
+    aba(page, "convenios"); page.wait_for_timeout(300); page.once("dialog", lambda d: d.accept())
+    page.locator("#aba-convenios tr:has-text('Plano E2E') [data-ex]").click(); page.wait_for_timeout(700)
+    assert "Plano E2E" not in page.inner_text("#aba-convenios"); ok("CRUD de convênios (criar, desativar, excluir)")
+    aba(page, "cadastro")
     # LGPD: só o nome; nada de matrícula/CPF e nenhuma coluna patient_ref no cliente
     assert "patient_ref" not in page.content() and "patient_mask" not in page.content()
     ok("LGPD: matrícula completa não aparece na tela")
@@ -153,9 +170,9 @@ with sync_playwright() as pw:
 
     # ---------- 4b. Lote do Google Forms (Edge Function chama a RPC com service_role) ----------
     psql("select public._forms_ingerir_lote('forms-e2e-0001','Thalita','envio',array['Ana Alves','Bruno Barros','Fulano Sem Guia'])")
-    aba(page, "lotes"); page.wait_for_timeout(600)
-    t = page.inner_text("#aba-lotes"); assert "Thalita" in t and "Ana Alves" in t and "sem guia" in t, t
-    ok("aba Lotes (Forms): lote da Thalita com nomes vinculados às guias")
+    aba(page, "sync"); page.wait_for_timeout(600); page.click("#aba-sync details.lote summary")
+    t = page.inner_text("#aba-sync"); assert "Thalita" in t and "Ana Alves" in t and "sem guia" in t, t
+    ok("aba Sincronização: lote da Thalita com nomes vinculados às guias")
     page.screenshot(path=str(OUT / "04-cadastro-lote.png"))
 
     # ---------- 5. Recepção: extravio e fechamento de turno ----------
@@ -194,6 +211,28 @@ with sync_playwright() as pw:
     assert "Cadeia de auditoria íntegra" in page.inner_text("#fc-aud")
     ok("gestão (produtividade, custódia, gargalos) e auditoria global íntegra")
     sair(page)
+
+    # ---------- 6b. Exclusão lógica + sincronização + acessos ----------
+    login(page, "central")
+    page.locator("#nav [data-aba=acessos]").wait_for(); aba(page, "acessos"); page.locator("#aba-acessos table").wait_for()
+    assert "Carla Central" in page.inner_text("#aba-acessos"); ok("aba Acessos visível ao proprietário")
+    aba(page, "cadastro"); open("/tmp/e2e_sync.log", "w").close()
+    page.fill("#cd-form [name=ref]", "Zélia Zuma Teste"); page.select_option("#cd-form [name=conv]", label="Particular"); page.select_option("#cd-form [name=local]", "RECEPCAO")
+    page.click("#cd-form button[type=submit]"); page.locator("#cd-recentes tr:has-text('Zélia Zuma Teste')").wait_for(timeout=8000)
+    page.wait_for_timeout(800)
+    assert psql("select current_status||'|'||(select code from sectors where id=current_sector_id) from guides where patient_name='Zélia Zuma Teste'") == "na_recepcao|RECEPCAO"
+    log = open("/tmp/e2e_sync.log").read(); assert "Zélia Zuma Teste" in log and "Recepção" in log
+    page.locator("#cd-recentes tr:has-text('Zélia Zuma Teste') [data-excluir]").click()
+    page.locator("#dlg-acao").wait_for(state="visible"); page.fill("#ac-confirma", "excluir"); confirmar(page, "1111")
+    page.wait_for_timeout(800)
+    assert psql("select count(*) from guides where patient_search like '%zuma%'") == "0", "nome deveria ter sido apagado"
+    assert psql("select count(*) from guides where excluida_em is not null") == "1"
+    assert "planilha_excluir" in open("/tmp/e2e_sync.log").read()
+    assert "Zélia Zuma Teste" not in page.inner_text("#cd-recentes") and psql("select count(*) from sync_fila where status in ('pendente','erro','enviando')") == "0"
+    aba(page, "sync"); page.wait_for_timeout(600); assert "Tudo sincronizado" in page.inner_text("#aba-sync")
+    page.screenshot(path=str(OUT / "06b-sincronizacao.png")); ok("exclusão lógica: nome apagado, planilha notificada, tela sem a guia")
+    sair(page)
+    login(page, "gestor"); assert page.locator("#nav [data-aba=acessos]").count() == 0; ok("Acessos oculto para quem não é o proprietário"); sair(page)
 
     # ---------- 7. Tema escuro / celular ----------
     login(page, "recepcao"); page.set_viewport_size({"width": 390, "height": 800})

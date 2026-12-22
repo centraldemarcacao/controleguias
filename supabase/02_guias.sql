@@ -445,6 +445,11 @@ begin
   values (v_num, v_pasta, v_ref, p_tipo, p_pagador, nullif(btrim(p_pagador_nome), ''), p_validade, v_sess,
           'na_central', v_central, a.nome, a.user_id, a.user_id)
   returning * into g;
+  -- convênio padrão pelo tipo de pagador (SUS / Particular); a coluna convenio_id nasce na migração 09
+  begin
+    execute 'update public.guides set convenio_id = (select id from public.convenios where nome_norm = $1) where id = $2 and $1 is not null'
+      using case p_pagador when 'SUS' then 'sus' when 'particular' then 'particular' end, g.id;
+  exception when undefined_table or undefined_column then null; end;
   perform public._registrar_mov(g, 'create', null, v_central, null, null, a.nome, a.user_id, a, 0, p_metodo, null, p_notas, 'na_central', a.nome);
   perform public._pos_movimento(g.id);
   return g;
@@ -817,7 +822,7 @@ end $$;
 create or replace function public.guias_custodia(p_filtros jsonb default '{}'::jsonb) returns jsonb
 language plpgsql stable set search_path = public as $$
 declare f jsonb := coalesce(p_filtros, '{}'::jsonb);
-        v_tipo text := nullif(f ->> 'tipo', ''); v_setor text := nullif(upper(f ->> 'setor'), ''); v_status text := nullif(f ->> 'status', '');
+        v_tipo text := nullif(f ->> 'tipo', ''); v_setor text := nullif(upper(f ->> 'setor'), ''); v_status text := nullif(f ->> 'status', ''); v_conv bigint := nullif(f ->> 'convenio_id', '')::bigint;
         v_venc int := nullif(f ->> 'venc_dias', '')::int; v_sla boolean := coalesce((f ->> 'sla')::boolean, false);
         v_saldo text := nullif(f ->> 'saldo', ''); v_q text := nullif(upper(btrim(f ->> 'q')), ''); v_qn text := nullif(public._norm_nome(f ->> 'q'), '');
         v_inc boolean := coalesce((f ->> 'incluir_concluidas')::boolean, false);
@@ -832,6 +837,7 @@ begin
      where (v_tipo is null or v.guide_type = v_tipo)
        and (v_setor is null or v.sector_code = v_setor)
        and (v_status is null or v.current_status = v_status)
+       and (v_conv is null or v.convenio_id = v_conv)
        and (v_inc or v_status = 'concluida' or v.current_status <> 'concluida')
        and (v_venc is null or (v.dias_para_vencer is not null and v.dias_para_vencer <= v_venc and v.current_status <> 'concluida'))
        and (v_saldo is null or (v.guide_type = 'treatment' and ((v_saldo = 'zerado' and v.remaining_sessions = 0)

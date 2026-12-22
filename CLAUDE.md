@@ -20,13 +20,16 @@ e infraestrutura. Plano **gratuito** do Supabase/GitHub: não adotar nada pago s
 - **Forms:** destinatário externo (Thalita) só usa o Google Forms → Apps Script → Edge Function `forms-lote` (HMAC) → `_forms_ingerir_lote`
   (service_role). Parâmetros `forms_ativo`/`forms_destinatarios` só pelo SQL Editor. Ver `integracoes/google-forms/LEIAME.md`.
 
+- **v9:** exclusão é LÓGICA (`guia_excluir`: apaga o nome, `excluida_em`, some da view); fila `sync_fila` NÃO guarda nome (payload montado em `_sync_reservar`);
+  acessos só pelo dono (`_exigir_dono`). Convênio padrão SUS/Particular não se exclui. Edge Function `guia-sync` (verify_jwt ligado) usa Apps Script + Brevo.
+
 ## Estrutura
 - `web/` — PWA em HTML/CSS/JS puros (CSP estrita: **sem estilo/handler inline**, sem bibliotecas). `app.js` (núcleo, Operação
   Rápida, Quem está com o quê, Alertas), `painel.js` (Cadastro/Lote, Auditoria & Fechamento, Gestão), módulos reutilizados:
   `assinatura.js`, `qr.js`, `xlsx.js` (gerador), `avisos.js`, `tema.js`, `icones.js`. O frontend **só usa RPCs** (nunca lê tabela).
   Argumentos das RPCs têm prefixo `p_` (ex.: `guias_custodia({p_filtros})`).
-- `supabase/` — `schema.sql`, `02_guias.sql` … `08_forms_lotes.sql` (migrações **idempotentes**, nesta ordem),
-  `verificar_instalacao.sql`, `instalacao_completa.sql` (**gerado**: `python3 scripts/gerar_instalacao.py`), `functions/enviar-push`, `functions/forms-lote`.
+- `supabase/` — `schema.sql`, `02_guias.sql` … `09_convenios_sync.sql` (migrações **idempotentes**, nesta ordem),
+  `verificar_instalacao.sql`, `instalacao_completa.sql` (**gerado**: `python3 scripts/gerar_instalacao.py`), `functions/enviar-push`, `functions/forms-lote`, `functions/guia-sync`.
 - Toda escrita passa por RPC `SECURITY DEFINER`; `authenticated` não tem INSERT/UPDATE/DELETE em tabela. `_travar_permissoes()`
   roda no fim de cada migração (revoga tudo e reconcede só o permitido; helpers com `_` ficam fechados, exceto a allowlist).
 - `scripts/` — `build_site.py` (gera `dist/`, injeta CSP/config, recusa chave `service_role`), `gerar_instalacao.py`,
@@ -36,7 +39,7 @@ e infraestrutura. Plano **gratuito** do Supabase/GitHub: não adotar nada pago s
 
 ## Comandos
 ```bash
-# Banco (PostgreSQL 15+ local, banco descartável): aplica as 8 migrações 2x e roda ~105 asserções. Termina com "TODOS OS TESTES PASSARAM".
+# Banco (PostgreSQL 15+ local, banco descartável): aplica as 9 migrações 2x e roda ~105 asserções. Termina com "TODOS OS TESTES PASSARAM".
 bash supabase/tests/run_local.sh
 python3 scripts/gerar_instalacao.py --check          # instalacao_completa.sql atualizado?
 for f in web/*.js; do node --check "$f"; done        # sintaxe do JS

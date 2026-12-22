@@ -80,6 +80,19 @@ class H(BaseHTTPRequestHandler):
                 if not UUID.match(uid): return self.responder(400, {"error_code": "invalid_grant"})
             return self.responder(200, {"access_token": f"mock.{uid}", "refresh_token": f"r.{uid}", "expires_in": 3600, "user": {"id": uid, "factors": []}})
         if u.path == "/auth/v1/logout": return self.responder(204, b"")
+        if u.path == "/functions/v1/guia-sync":     # imita a Edge Function: reserva a fila como service_role e marca tudo como enviado
+            uid = self.uid()
+            if not uid: return self.responder(401, {"message": "JWT inválido"})
+            try:
+                with LOCK:
+                    if como(uid, "select to_jsonb(public.sync_autorizado())::text") != "true": return self.responder(403, {"ok": False, "erro": "Seu perfil não pode sincronizar."})
+                    jobs = json.loads(sql("select public._sync_reservar(20)::text") or "[]")
+                    for j in jobs:
+                        open("/tmp/e2e_sync.log", "a").write(json.dumps(j, ensure_ascii=False) + "\n")
+                        sql(f"select public._sync_marcar({lit([int(i) for i in j['ids']])}, true, null)")
+                return self.responder(200, {"ok": True, "processados": len(jobs), "enviados": len(jobs), "com_erro": 0, "detalhes": [{"tipo": j["tipo"], "ok": True} for j in jobs]})
+            except Exception as e:
+                return self.responder(500, {"ok": False, "erro": str(e)})
         m = re.match(r"^/rest/v1/rpc/([a-z_]+)$", u.path)
         if m:
             uid = self.uid()

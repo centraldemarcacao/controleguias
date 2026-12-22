@@ -74,6 +74,23 @@
       throw e;
     }
   }
+  // Edge Function (sincronização com a planilha Google e e-mail; convites). Usa o mesmo token da sessão.
+  async function fn(nome, corpo = {}) {
+    if (!E.sess) throw Object.assign(new Error('Sessão expirada. Entre novamente.'), { status: 401 });
+    if (Date.now() > E.sess.exp) await renovar();
+    return http('/functions/v1/' + nome, { corpo, token: E.sess.access_token });
+  }
+  // processa a fila na hora e devolve um texto curto para o aviso na tela
+  async function sincronizar() {
+    try {
+      const r = await fn('guia-sync', { acao: 'processar' });
+      if (!r.processados) return { ok: true, texto: 'Planilha e e-mail em dia.' };
+      if (r.com_erro) { const d = (r.detalhes || []).find((x) => !x.ok); return { ok: false, texto: `Sincronização com pendência${d && d.erro ? ': ' + d.erro : ''}. Use "Reprocessar" na aba Sincronização.` }; }
+      return { ok: true, texto: 'Planilha atualizada e e-mail enviado ao setor.' };
+    } catch (e) { return { ok: false, texto: `Sem sincronizar agora (${e.message}). Tente em "Reprocessar" na aba Sincronização.` }; }
+  }
+  let cacheConv = null;
+  async function convenios(forcar = false) { if (!cacheConv || forcar) cacheConv = await rpc('convenios_listar', { p_somente_ativos: false }); return cacheConv; }
   // ação que pode devolver { ok:false, erro } (PIN errado etc.) — lança Error com a mensagem
   async function acao(nome, args) { const r = await rpc(nome, args); if (r && r.ok === false) throw new Error(r.erro || 'Não foi possível concluir.'); return r; }
 
@@ -161,7 +178,7 @@
   }
 
   /* ---------------- ações sobre uma guia ---------------- */
-  const resumoGuia = (g) => `<b>${esc(g.guide_number)}</b> · ${esc(g.patient_name)} · ${esc(TIPO[g.guide_type])}<br>Com: ${esc(g.sector_name)}${g.current_holder_name ? ' — ' + esc(g.current_holder_name) : ''}`;
+  const resumoGuia = (g) => `<b>${esc(g.guide_number)}</b> · ${esc(g.patient_name)} · ${esc(TIPO[g.guide_type])}${g.convenio_nome ? ' · ' + esc(g.convenio_nome) : ''}<br>Com: ${esc(g.sector_name)}${g.current_holder_name ? ' — ' + esc(g.current_holder_name) : ''}`;
   const pinTransf = () => (E.perfil.params.pin_obrigatorio_transferencia ? 'obrigatorio' : 'opcional');
   const pinSessao = () => (E.perfil.params.pin_obrigatorio_sessao ? 'obrigatorio' : 'opcional');
   const meuSetor = () => E.perfil.sector_code;
@@ -169,7 +186,8 @@
 
   function acoesDisponiveis(g) {
     const a = []; const meu = meuSetor(); const op = souOperador();
-    if (g.current_status === 'concluida') return a;
+    const podeExcluir = ['central_guias', 'gestor', 'admin'].includes(E.perfil.papel);
+    if (g.current_status === 'concluida') { if (podeExcluir) a.push('excluir'); return a; }
     if (op && g.current_status === 'em_transito' && g.dispatch_to_code === meu) a.push('receber');
     if (op && g.current_status === 'em_transito' && g.sector_code === meu) a.push('cancelar');
     if (op && g.sector_code === meu && !['em_transito', 'extraviada_suspeita'].includes(g.current_status)) {
@@ -180,7 +198,7 @@
       if (meu === 'CENTRAL' && E.perfil.papel === 'central_guias') a.push('fechar');
     }
     if (op && g.current_status === 'extraviada_suspeita') a.push('localizar');
-    a.push('reportar'); a.push('historico');
+    a.push('reportar'); a.push('historico'); if (podeExcluir) a.push('excluir');
     return a;
   }
   const recarregarGuia = async (id) => { if (E.aba === 'operacao') await E.abas.operacao.guia(id); else await E.abas[E.aba].carregar(); atualizarAlertas(); };
@@ -222,12 +240,21 @@
     fechar: (g) => abrirAcao({ titulo: 'Concluir guia', resumo: resumoGuia(g), pin: pinTransf(), rotuloOk: 'Concluir',
       campos: [{ id: 'motivo', rotulo: 'Motivo (ex.: faturada, ciclo encerrado)', tipo: 'texto', obrigatorio: true }],
       enviar: async ({ vals, pin }) => { await acao('guia_fechar', { p_guide: g.id, p_motivo: vals.motivo, p_pin: pin }); return 'Guia concluída.'; }, depois: () => recarregarGuia(g.id) }),
+    excluir: (g) => abrirAcao({ titulo: 'Excluir guia', pin: 'obrigatorio', rotuloOk: 'Excluir definitivamente',
+      resumo: resumoGuia(g) + '<br><br><span class="msg er">Atenção: o nome do paciente é apagado, a guia sai das telas e da planilha, e a ação não pode ser desfeita. Só a trilha de auditoria (sem dados pessoais) permanece.</span>',
+      campos: [{ id: 'confirma', rotulo: 'Digite EXCLUIR para confirmar', tipo: 'texto', obrigatorio: true }],
+      enviar: async ({ vals, pin }) => {
+        if (vals.confirma.toUpperCase() !== 'EXCLUIR') throw new Error('Digite EXCLUIR para confirmar.');
+        await acao('guia_excluir', { p_guide_id: g.id, p_pin: pin });
+        const s = await sincronizar(); return `Guia ${g.guide_number} excluída. ${s.texto}`;
+      },
+      depois: async () => { if (E.aba === 'operacao') { const o = E.abas.operacao; if (o.limpar) o.limpar(); else await o.carregar(); } else await E.abas[E.aba].carregar(); atualizarAlertas(); } }),
     historico: (g) => abrirDetalhe(g.id),
   };
   const BOTOES = {
     receber: ['Receber Guia', 'ok', ''], despachar: ['Despachar p/ Setor', 'encaminhar', ''], sessao: ['Registrar Sessão', 'relogio', ''],
     devolver: ['Devolver p/ Central', 'devolver', ''], reportar: ['Reportar Pendência/Extravio', 'alerta', 'sec'], cancelar: ['Cancelar despacho', 'fechar', 'sec'],
-    localizar: ['Guia localizada', 'ok', ''], fechar: ['Concluir guia', 'verificar', 'sec'], historico: ['Ver histórico', 'camadas', 'sec'],
+    localizar: ['Guia localizada', 'ok', ''], fechar: ['Concluir guia', 'verificar', 'sec'], excluir: ['Excluir guia', 'lixeira', 'perigo'], historico: ['Ver histórico', 'camadas', 'sec'],
   };
   const botoesHtml = (g) => acoesDisponiveis(g).map((k) => {
     let [t, ic, cls] = BOTOES[k]; if (k === 'sessao') t = g.open_session_at ? 'Dar baixa da sessão' : 'Check-in da sessão';
@@ -242,7 +269,7 @@
       const verAss = ['central_guias', 'gestor', 'admin'].includes(E.perfil.papel);
       $('#det-corpo').innerHTML = `<h2 id="det-titulo">Guia ${esc(g.guide_number)} ${statusPill(g)}</h2>
         <div class="fatos"><div class="fato"><b>Paciente</b>${esc(g.patient_name)}</div><div class="fato"><b>Tipo</b>${esc(TIPO[g.guide_type])}</div>
-        <div class="fato"><b>Convênio</b>${esc(g.payer_type)}${g.payer_name ? ' · ' + esc(g.payer_name) : ''}</div><div class="fato"><b>Validade</b>${fmtData(g.valid_until)}</div>
+        <div class="fato"><b>Convênio</b>${esc(g.convenio_nome || g.payer_name || g.payer_type)}</div><div class="fato"><b>Validade</b>${fmtData(g.valid_until)}</div>
         <div class="fato"><b>Com</b>${esc(g.sector_name)}${g.current_holder_name ? '<br>' + esc(g.current_holder_name) : ''}</div><div class="fato"><b>Parada há</b>${fmtH(g.horas_parada)}</div>
         ${g.guide_type === 'treatment' ? `<div class="fato"><b>Sessões</b>${g.used_sessions}/${g.total_sessions} (saldo ${g.remaining_sessions})</div>` : ''}
         <div class="fato"><b>Código da pasta</b><span class="mono">${esc(g.folder_code)}</span></div></div>
@@ -338,16 +365,17 @@
     function montar() {
       raiz().innerHTML = `<div class="kpis" id="qk"></div><div class="card"><form id="qf" class="linha">
         <label>Tipo<select id="qf-tipo"><option value="">Todos</option><option value="consultation">Consulta</option><option value="treatment">Tratamento</option></select></label>
-        <label>Setor<select id="qf-setor"><option value="">Todos</option>${Object.entries(SETOR_NOME).map(([c, n]) => `<option value="${c}">${n}</option>`).join('')}</select></label>
+        <label>Convênio<select id="qf-conv"><option value="">Todos</option></select></label>
+        <label>Local atual<select id="qf-setor"><option value="">Todos</option>${Object.entries(SETOR_NOME).map(([c, n]) => `<option value="${c}">${n}</option>`).join('')}</select></label>
         <label>Status<select id="qf-status"><option value="">Todos (ativas)</option>${Object.entries(STATUS).map(([c, n]) => `<option value="${c}">${n}</option>`).join('')}</select></label>
         <label>Vence em até<select id="qf-venc"><option value="">—</option><option value="0">Vencidas/hoje</option><option value="7">7 dias</option><option value="15">15 dias</option><option value="30">30 dias</option></select></label>
         <label>Saldo (quimio)<select id="qf-saldo"><option value="">—</option><option value="zerado">Zerado</option><option value="baixo">Baixo</option></select></label>
-        <label>Busca<input id="qf-q" type="search" placeholder="nº, código, responsável"></label>
+        <label>Busca<input id="qf-q" type="search" placeholder="nome do paciente, nº ou responsável"></label>
         <label class="chk fixo"><input id="qf-sla" type="checkbox">Só atrasadas</label><label class="chk fixo"><input id="qf-conc" type="checkbox">Incluir concluídas</label>
         <button class="btn fixo" type="submit" data-ico="filtro">Filtrar</button><button class="btn sec fixo" type="button" id="qf-limpar">Limpar</button></form></div>
         <div class="card"><div class="linha"><b id="q-total" class="fixo"></b><button class="btn sec mini fixo" id="q-xlsx" data-ico="planilha">Exportar XLSX</button><button class="btn sec mini fixo" id="q-csv" data-ico="baixar">Exportar CSV</button></div>
-        <div class="tabela-wrap"><table><thead><tr><th>Guia</th><th>Paciente</th><th>Tipo</th><th>Com quem</th><th>Status</th><th>Parada</th><th>Saldo</th><th>Validade</th></tr></thead><tbody id="q-corpo"></tbody></table></div></div>`;
-      const ler = () => { F.tipo = $('#qf-tipo').value; F.setor = $('#qf-setor').value; F.status = $('#qf-status').value; F.venc_dias = $('#qf-venc').value; F.saldo = $('#qf-saldo').value;
+        <div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Guia</th><th>Convênio</th><th>Onde está</th><th>Status</th><th>Parada</th><th>Saldo</th><th>Validade</th></tr></thead><tbody id="q-corpo"></tbody></table></div></div>`;
+      const ler = () => { F.tipo = $('#qf-tipo').value; F.convenio_id = $('#qf-conv').value; F.setor = $('#qf-setor').value; F.status = $('#qf-status').value; F.venc_dias = $('#qf-venc').value; F.saldo = $('#qf-saldo').value;
         F.q = $('#qf-q').value; F.sla = $('#qf-sla').checked; F.incluir_concluidas = $('#qf-conc').checked; };
       $('#qf').addEventListener('submit', (ev) => { ev.preventDefault(); ler(); carregar(); });
       $('#qf-limpar').addEventListener('click', () => { $('#qf').reset(); ler(); carregar(); });
@@ -355,8 +383,8 @@
       $('#qk').addEventListener('click', (ev) => { const k = ev.target.closest('[data-f]'); if (!k) return; $('#qf').reset(); const [c, v] = k.dataset.f.split('='); if (c === 'sla') $('#qf-sla').checked = true; else if (c === 'saldo') $('#qf-saldo').value = v; else if (c === 'status') $('#qf-status').value = v; else if (c === 'venc') $('#qf-venc').value = v; ler(); carregar(); });
       $('#q-xlsx').addEventListener('click', () => exportar('xlsx')); $('#q-csv').addEventListener('click', () => exportar('csv'));
     }
-    const linhasExport = () => dados.itens.map((g) => [g.guide_number, g.patient_name, TIPO[g.guide_type], g.sector_name, g.current_holder_name || '', STATUS[g.current_status], Number(g.horas_parada), g.guide_type === 'treatment' ? g.remaining_sessions : '', g.valid_until ? fmtData(g.valid_until) : '', g.sla_estourado ? 'SIM' : '']);
-    const COLS = ['Guia', 'Paciente', 'Tipo', 'Setor', 'Responsável', 'Status', 'Horas paradas', 'Saldo sessões', 'Validade', 'Atrasada'];
+    const linhasExport = () => dados.itens.map((g) => [g.guide_number, g.patient_name, g.convenio_nome || g.payer_type, TIPO[g.guide_type], g.sector_name, g.current_holder_name || '', STATUS[g.current_status], Number(g.horas_parada), g.guide_type === 'treatment' ? g.remaining_sessions : '', g.valid_until ? fmtData(g.valid_until) : '', g.sla_estourado ? 'SIM' : '']);
+    const COLS = ['Guia', 'Paciente', 'Convênio', 'Tipo', 'Setor', 'Responsável', 'Status', 'Horas paradas', 'Saldo sessões', 'Validade', 'Atrasada'];
     function exportar(fmt) { if (!dados) return; window.CG.baixarTabela('guias-em-custodia', COLS, linhasExport(), fmt); }
     async function carregar() {
       if (!$('#qk')) montar();
@@ -370,7 +398,7 @@
         $('#q-corpo').innerHTML = r.itens.length ? r.itens.map((g) => {
           const zer = g.guide_type === 'treatment' && g.remaining_sessions === 0 && g.current_status !== 'concluida', bx = g.guide_type === 'treatment' && g.remaining_sessions === 1;
           const cls = g.current_status === 'extraviada_suspeita' || g.sla_estourado || zer ? 'linha-er' : bx || (g.dias_para_vencer != null && g.dias_para_vencer <= 7) ? 'linha-av' : '';
-          return `<tr class="clic ${cls}" data-id="${g.id}" tabindex="0"><td><b>${esc(g.guide_number)}</b></td><td>${esc(g.patient_name)}</td><td>${esc(TIPO[g.guide_type])}</td>
+          return `<tr class="clic ${cls}" data-id="${g.id}" tabindex="0"><td><b>${esc(g.patient_name)}</b></td><td>${esc(g.guide_number)}<br><small>${esc(TIPO[g.guide_type])}</small></td><td>${esc(g.convenio_nome || g.payer_type)}</td>
             <td>${esc(g.sector_name)}<br><small>${esc(g.current_holder_name || '')}${g.current_status === 'em_transito' ? ' → ' + esc(g.dispatch_to_code) : ''}</small></td><td>${statusPill(g)}</td>
             <td>${fmtH(g.horas_parada)} ${g.sla_estourado ? pill('atraso', 'er') : ''}</td><td>${g.guide_type === 'treatment' ? `${g.remaining_sessions}/${g.total_sessions} ${zer ? pill('zerado', 'er') : bx ? pill('baixo', 'av') : ''}` : '—'}</td>
             <td>${fmtData(g.valid_until)}${g.dias_para_vencer != null && g.dias_para_vencer < 0 ? ' ' + pill('vencida', 'er') : ''}</td></tr>`;
@@ -442,11 +470,15 @@
   function iniciarApp() {
     mostrar('app'); const p = E.perfil;
     $('#quem').textContent = `${p.nome} · ${PAPEL[p.papel]}${p.sector_name ? ' · ' + p.sector_name : ''}`;
-    const ORDEM = ['operacao', 'painel', 'cadastro', 'fechamento', 'alertas', 'lotes', 'gestao'];
+    const ORDEM = ['operacao', 'painel', 'cadastro', 'convenios', 'fechamento', 'alertas', 'sync', 'gestao'];
     const lista = ORDEM.map((i) => E.abas[i]).filter((a) => a && a.papeis.includes(p.papel));
     $('#nav').innerHTML = lista.map((a) => `<button data-aba="${a.id}" data-ico="${a.ico}">${esc(a.titulo)}${a.id === 'alertas' ? ' <span class="badge" id="nav-badge-alertas" hidden>0</span>' : ''}</button>`).join('');
     $('#nav').onclick = (ev) => { const b = ev.target.closest('[data-aba]'); if (b) irPara(b.dataset.aba); };
     irPara(lista[0].id); atualizarAlertas(); armarInatividade();
+    // "Acessos" só aparece para o proprietário (o banco confere de novo em cada chamada)
+    rpc('acessos_autorizado').then((ok) => { if (ok === true && E.abas.acessos && !$('#nav [data-aba=acessos]')) {
+      const b = document.createElement('button'); b.dataset.aba = 'acessos'; b.dataset.ico = E.abas.acessos.ico; b.textContent = E.abas.acessos.titulo; $('#nav').appendChild(b);
+      if (window.aplicarIcones) window.aplicarIcones($("#nav")); } }).catch(() => {});
     E.poll = setInterval(() => { atualizarAlertas(); if (!document.hidden && E.aba === 'operacao') operacao.carregar(); }, 60000);
     if (E.avisos) E.avisos.sincronizar();
   }
@@ -487,7 +519,7 @@
   }
 
   const TODOS = ['central_guias', 'recepcao', 'quimio', 'gestor', 'admin'];
-  window.CG = { $, $$, esc, rpc, acao, toast, fmtDH, fmtData, fmtH, STATUS, TIPO, ACAO, PAPEL, KIND, SEV, SETOR_NOME, pill, statusPill, abrirAcao, abrirDetalhe, baixarTabela, estado: E, registrarAba, irPara, TODOS };
+  window.CG = { excluirGuia: (g) => ACOES.excluir(g), $, $$, esc, rpc, acao, fn, sincronizar, convenios, toast, fmtDH, fmtData, fmtH, STATUS, TIPO, ACAO, PAPEL, KIND, SEV, SETOR_NOME, pill, statusPill, abrirAcao, abrirDetalhe, baixarTabela, estado: E, registrarAba, irPara, TODOS };
   registrarAba('operacao', 'Operação Rápida', 'raio', ['central_guias', 'recepcao', 'quimio'], operacao);
   registrarAba('painel', 'Quem está com o quê', 'pessoas', TODOS, quem);
   registrarAba('alertas', 'Alertas', 'sino', TODOS, alertas);

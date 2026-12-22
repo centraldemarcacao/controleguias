@@ -96,3 +96,9 @@ Participantes: **Central de Guias**, **Recepção**, **Quimioterapia**, um **ges
 ## Refatoração LGPD / Google Forms (v8)
 Detalhes, configuração, checklist e rollback: **`integracoes/google-forms/LEIAME.md`**.
 Resumo: busca e controle pelo **nome**; Thalita acessa **apenas o Google Forms**; Forms → Apps Script (HMAC-SHA256) → Edge Function `forms-lote` → RPC `_forms_ingerir_lote` (só `service_role`).
+
+
+## v9 — convênios, cadastro enxuto, exclusão e sincronização
+Cadastro só com **nome + convênio + localização**; **excluir guia** (lógica, apaga o nome); **CRUD de convênios**; **Acessos** (proprietário);
+**sincronização imediata** com a planilha Google (Apps Script) e **e-mail formal** ao setor (Brevo grátis), com status e "Reprocessar".
+Implantação e checklist: **`integracoes/google-forms/GUIA_DEPLOY_GRATUITO.md`**.

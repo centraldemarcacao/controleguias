@@ -369,6 +369,124 @@ begin
     perform t.afirma('integração pode ser desligada (forms_ativo)', v_msg like '%desativada%', v_msg);
   end;
 
+  -- ============ 14. convênios, cadastro enxuto, exclusão lógica, sincronização, acessos ============
+  declare v_conv bigint; v_conv2 bigint; v_gid bigint; v_gid2 bigint; v_msg2 text; v_lote_item text; v_res jsonb;
+  begin
+    j := t.j('central@x', 'public.convenios_listar(true)');
+    perform t.afirma('SUS e Particular já vêm cadastrados', j::text like '%"SUS"%' and j::text like '%"Particular"%', j::text);
+    j := t.j('central@x', $q$public.convenio_salvar(null, 'Unimed Teste')$q$);
+    v_conv := (j -> 'convenio' ->> 'id')::bigint;
+    perform t.afirma('cria convênio', (j ->> 'ok') = 'true', j::text);
+    r := t.e('central@x', $q$public.convenio_salvar(null, 'unimed  teste')$q$);
+    perform t.afirma('convênio duplicado (sem acento/caixa) é recusado', r like 'ERRO:%Já existe%', r);
+    r := t.e('recep@x', $q$public.convenio_salvar(null, 'Outro')$q$);
+    perform t.afirma('recepção não gerencia convênios', r like 'ERRO:%Seu perfil%', r);
+    j := t.j('recep@x', 'public.convenios_listar(true)');
+    perform t.afirma('qualquer perfil lista convênios ativos', j::text like '%Unimed Teste%');
+    j := t.j('central@x', format('public.convenio_salvar(%s, ''Unimed Nacional'', false)', v_conv));
+    perform t.afirma('edita e desativa convênio', (j -> 'convenio' ->> 'ativo') = 'false' and (j -> 'convenio' ->> 'nome') = 'Unimed Nacional', j::text);
+    r := t.e('central@x', format('public.guia_registrar(%L, %s)', 'Paula Prado', v_conv));
+    perform t.afirma('convênio desativado não aceita guia nova', r like 'ERRO:%desativado%', r);
+    perform t.j('central@x', format('public.convenio_salvar(%s, ''Unimed Nacional'', true)', v_conv));
+
+    -- cadastro enxuto: nome + convênio + localização
+    j := t.j('central@x', format('public.guia_registrar(%L, %s, ''RECEPCAO'')', 'Paula Prado', v_conv));
+    v_gid := (j -> 'guia' ->> 'id')::bigint;
+    perform t.afirma('guia enxuta nasce na localização escolhida', (j ->> 'ok') = 'true' and (j -> 'guia' ->> 'sector_code') = 'RECEPCAO'
+                     and (j -> 'guia' ->> 'current_status') = 'na_recepcao' and (j -> 'guia' ->> 'guide_number') like 'S-%', j::text);
+    perform t.afirma('convênio fica vinculado à guia', (select payer_type from public.guides where id = v_gid) = 'convenio'
+                     and (select convenio_id from public.guides where id = v_gid) = v_conv);
+    r := t.e('central@x', $q$public.guia_registrar('Paula 123', 1)$q$);
+    perform t.afirma('nome com número continua inválido', r like 'ERRO:%Nome do paciente inválido%', r);
+    r := t.e('central@x', format('public.guia_registrar(%L, %s, ''MARTE'')', 'Teresa Tavares', v_conv));
+    perform t.afirma('localização inválida é recusada', r like 'ERRO:%Localização inválida%', r);
+    r := t.e('recep@x', format('public.guia_registrar(%L, %s)', 'Teresa Tavares', v_conv));
+    perform t.afirma('só a Central registra guia', r like 'ERRO:%Seu perfil%', r);
+    j := t.j('recep@x', format('public.guias_custodia(%L::jsonb)', '{"q":"paula"}'));
+    perform t.afirma('Recepção localiza a guia pelo nome', j::text like '%Paula Prado%' and j::text like '%Unimed Nacional%', left(j::text, 200));
+    perform t.afirma('guia criada enfileira planilha e e-mail (sem nome na fila)',
+      (select count(*) from public.sync_fila where guide_id = v_gid and status = 'pendente') = 2
+      and not exists (select 1 from public.sync_fila f where f::text ilike '%paula%'));
+
+    -- reservar jobs: planilha com nome, e-mail para a Recepção
+    v_res := public._sync_reservar(20);
+    perform t.afirma('reserva monta payload da planilha com o vínculo', v_res::text like '%"planilha_criar"%' and v_res::text like '%Paula Prado%' and v_res::text like '%' || (select sync_id::text from public.guides where id = v_gid) || '%', left(v_res::text, 300));
+    perform t.afirma('e-mail vai para o setor da localização', v_res::text like '%"email_criar"%' and v_res::text like '%recep@x%' and v_res::text not like '%central@x%', left(v_res::text, 400));
+    perform public._sync_marcar((select array_agg(id) from public.sync_fila where guide_id = v_gid and tipo = 'planilha_criar'), true);
+    perform public._sync_marcar((select array_agg(id) from public.sync_fila where guide_id = v_gid and tipo = 'email_criar'), false, 'Brevo 401');
+    j := t.j('central@x', 'public.sync_status()');
+    perform t.afirma('status mostra o erro para reprocessar', (j ->> 'com_erro') = '1' and j::text like '%Brevo 401%' and j::text not like '%Paula%', j::text);
+    j := t.j('central@x', 'public.sync_reprocessar()');
+    perform t.afirma('reprocessar recoloca na fila', (j ->> 'reenfileirados') = '1', j::text);
+    r := t.e('recep@x', 'public.sync_status()');
+    perform t.afirma('recepção não vê a fila de sincronização', r like 'ERRO:%Seu perfil%', r);
+    update public.parametros set valor = 'false' where chave = 'email_com_nomes';
+    v_res := public._sync_reservar(20);
+    update public.parametros set valor = 'true' where chave = 'email_com_nomes';
+    perform t.afirma('email_com_nomes=false tira o nome do e-mail', v_res::text like '%"email_criar"%' and v_res::text not like '%Paula%', left(v_res::text, 300));
+
+    -- exclusão lógica
+    r := t.e('recep@x', format('public.guia_excluir(%s, ''2222'')', v_gid));
+    perform t.afirma('recepção não exclui guia', r like 'ERRO:%Seu perfil%', r);
+    j := t.j('central@x', format('public.guia_excluir(%s, ''0000'')', v_gid));
+    perform t.afirma('exclusão exige PIN correto', (j ->> 'ok') = 'false', j::text);
+    j := t.j('central@x', format('public.guia_excluir(%s, ''1111'')', v_gid));
+    perform t.afirma('exclui a guia', (j ->> 'ok') = 'true', j::text);
+    perform t.afirma('nome apagado do banco', (select patient_name from public.guides where id = v_gid) = '[excluído #' || v_gid || ']'
+                     and not exists (select 1 from public.guides where patient_search like '%paula%'));
+    j := t.j('central@x', format('public.guias_custodia(%L::jsonb)', '{"q":"paula"}'));
+    perform t.afirma('guia excluída some das buscas', j::text not like '%Paula%' and j::text not like '%excluído%', left(j::text, 200));
+    perform t.afirma('exclusão enfileira remoção da planilha', exists (select 1 from public.sync_fila where guide_id = v_gid and tipo = 'planilha_excluir' and status = 'pendente'));
+    perform t.afirma('e-mail pendente da guia excluída é cancelado', not exists (select 1 from public.sync_fila where guide_id = v_gid and tipo = 'email_criar' and status in ('pendente', 'enviando')));
+    v_res := public._sync_reservar(20);
+    perform t.afirma('payload da exclusão só leva o vínculo', v_res::text like '%planilha_excluir%' and v_res::text not like '%Paula%', left(v_res::text, 300));
+    perform t.afirma('auditoria da exclusão sem nome', exists (select 1 from public.auditoria where acao = 'GUIA_EXCLUIDA') and not exists (select 1 from public.auditoria where detalhes::text ilike '%paula%'));
+    r := t.e('central@x', format('public.guia_excluir(%s, ''1111'')', v_gid));
+    perform t.afirma('não exclui duas vezes', r like 'ERRO:%já foi excluída%', r);
+    begin update public.guides set patient_name = 'Volta Atras' where id = v_gid; v_msg2 := 'sem erro'; exception when others then v_msg2 := sqlerrm; end;
+    perform t.afirma('guia excluída é imutável', v_msg2 like '%excluída%', v_msg2);
+    -- nome copiado em lote do Forms também é apagado
+    perform public._forms_ingerir_lote('forms-resp-9001-abcdef', 'Thalita', 'envio', array['Carolina Silvestre']);
+    j := t.j('central@x', format('public.guia_registrar(%L, 1, ''CENTRAL'')', 'Dalva Dias'));
+    v_gid2 := (j -> 'guia' ->> 'id')::bigint;
+    perform public._forms_ingerir_lote('forms-resp-9002-abcdef', 'Thalita', 'envio', array['Dalva Dias']);
+    perform t.afirma('lote vinculou a guia nova', exists (select 1 from public.forms_lote_itens where guide_id = v_gid2));
+    perform t.j('central@x', format('public.guia_excluir(%s, ''1111'')', v_gid2));
+    perform t.afirma('exclusão apaga o nome também nos lotes do Forms', not exists (select 1 from public.forms_lote_itens where patient_search like '%dalva%')
+                     and exists (select 1 from public.forms_lote_itens where guide_id = v_gid2 and patient_name like '[excluído%'));
+    begin delete from public.forms_lote_itens where guide_id = v_gid2; v_msg2 := 'sem erro'; exception when others then v_msg2 := sqlerrm; end;
+    perform t.afirma('itens de lote continuam sem DELETE', v_msg2 like '%imutável%', v_msg2);
+
+    -- exclusão de convênio
+    r := t.e('central@x', format('public.convenio_excluir(%s)', v_conv));
+    perform t.afirma('convênio em uso não é excluído', r like 'ERRO:%guia(s) vinculada(s)%', r);
+    r := t.e('central@x', 'public.convenio_excluir(1)');
+    perform t.afirma('convênio padrão não é excluído', r like 'ERRO:%padrão%', r);
+    j := t.j('central@x', $q$public.convenio_salvar(null, 'Convênio Vazio')$q$);
+    v_conv2 := (j -> 'convenio' ->> 'id')::bigint;
+    j := t.j('central@x', format('public.convenio_excluir(%s)', v_conv2));
+    perform t.afirma('convênio sem uso é excluído', (j ->> 'ok') = 'true', j::text);
+
+    -- gestão de acessos (só o dono = perfil mais antigo)
+    j := t.j('central@x', 'public.acessos_listar()');
+    perform t.afirma('dono lista os acessos', jsonb_array_length(j) >= 8, left(j::text, 200));
+    r := t.e('gestor@x', 'public.acessos_listar()');
+    perform t.afirma('gestor não gerencia acessos', r like 'ERRO:%proprietário%', r);
+    r := t.e('recep@x', $q$public.acesso_salvar('recep@x', 'X', 'admin', null, '7391')$q$);
+    perform t.afirma('recepção não se promove', r like 'ERRO:%proprietário%', r);
+    j := t.j('central@x', $q$public.acesso_ativar('recep2@x', false)$q$);
+    perform t.afirma('dono desativa um acesso', (j ->> 'ok') = 'true' and (select not ativo from public.perfis where email = 'recep2@x'));
+    perform t.j('central@x', $q$public.acesso_ativar('recep2@x', true)$q$);
+    r := t.e('central@x', $q$public.acesso_ativar('central@x', false)$q$);
+    perform t.afirma('dono não desativa a si mesmo', r like 'ERRO:%próprio acesso%', r);
+    perform t.afirma('anon não executa nada novo', t.como('anon', 'select public.sync_status()') like 'ERRO:%permission denied%'
+                     and t.como('anon', 'select public._sync_reservar(1)') like 'ERRO:%permission denied%');
+    r := t.como('central@x', 'select public._sync_reservar(1)');
+    perform t.afirma('reserva da fila é só do service_role', r like 'ERRO:%permission denied%', r);
+    r := t.como('central@x', 'select count(*) from public.sync_fila');
+    perform t.afirma('cliente não lê a fila direto', r like 'ERRO:%permission denied%', r);
+  end;
+
   perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada());
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

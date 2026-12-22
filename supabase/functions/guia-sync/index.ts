@@ -1,0 +1,103 @@
+// Edge Function: guia-sync — processa a fila de sincronização (planilha Google + e-mail) e convida novos acessos.
+// verify_jwt=true: só chama quem está logado; dentro, o banco confere o perfil (sync_autorizado / acessos_autorizado).
+// Segredos (Supabase > Edge Functions > Secrets; nunca no site/repositório):
+//   APPS_SCRIPT_URL, SHEETS_HMAC_SECRET            -> planilha (Apps Script Web App)
+//   BREVO_API_KEY, MAIL_FROM_EMAIL, MAIL_FROM_NAME -> e-mail (Brevo, plano gratuito)
+// SUPABASE_URL, SUPABASE_ANON_KEY e SUPABASE_SERVICE_ROLE_KEY são injetados automaticamente (service_role só aqui).
+import { assuntoEmail, htmlEmail, textoEmail, type DadosEmail } from "./email.ts";
+
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const enc = new TextEncoder();
+
+function resp(status: number, corpo: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(corpo), { status, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+}
+
+export async function hmacHex(segredo: string, texto: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", enc.encode(segredo), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(texto)));
+  return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+type Env = { url: string; anon: string; service: string; appsUrl?: string; sheetsSecret?: string; brevo?: string; from?: string; fromNome?: string };
+type Job = { ids: number[]; tipo: "planilha_criar" | "planilha_excluir" | "email_criar"; dados: Record<string, unknown> };
+
+async function rpc(env: Env, nome: string, args: unknown, chave: string, jwt?: string): Promise<{ ok: boolean; status: number; json: any }> {
+  const r = await fetch(`${env.url}/rest/v1/rpc/${nome}`, {
+    method: "POST", headers: { "Content-Type": "application/json", apikey: chave, Authorization: `Bearer ${jwt ?? chave}` }, body: JSON.stringify(args ?? {}),
+  });
+  const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch { /* vazio */ }
+  return { ok: r.ok, status: r.status, json: j };
+}
+
+export async function enviarPlanilha(env: Env, op: "criar" | "excluir", dados: unknown, agora = Date.now()): Promise<{ ok: boolean; erro?: string }> {
+  if (!env.appsUrl || !env.sheetsSecret) return { ok: false, erro: "Planilha não configurada (APPS_SCRIPT_URL / SHEETS_HMAC_SECRET)." };
+  const ts = String(Math.floor(agora / 1000)), nonce = crypto.randomUUID(), payload = JSON.stringify(dados);
+  const sig = await hmacHex(env.sheetsSecret, `${ts}.${nonce}.${op}.${payload}`);
+  try {
+    const r = await fetch(env.appsUrl, { method: "POST", redirect: "follow", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ts, nonce, op, payload, sig }) });
+    const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch { /* html de erro */ }
+    if (j?.ok) return { ok: true };
+    return { ok: false, erro: j?.erro ? String(j.erro).slice(0, 200) : `Apps Script respondeu HTTP ${r.status}.` };
+  } catch (e) { return { ok: false, erro: `Rede: ${String(e).slice(0, 160)}` }; }
+}
+
+export async function enviarEmail(env: Env, d: DadosEmail & { destinatarios: string[] }): Promise<{ ok: boolean; erro?: string }> {
+  if (!env.brevo || !env.from) return { ok: false, erro: "E-mail não configurado (BREVO_API_KEY / MAIL_FROM_EMAIL)." };
+  if (!d.destinatarios.length) return { ok: false, erro: "O setor não tem usuário ativo com e-mail cadastrado." };
+  try {
+    const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST", headers: { "api-key": env.brevo, "Content-Type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender: { name: env.fromNome || "Controle de Guias", email: env.from }, to: d.destinatarios.map((email) => ({ email })),
+        subject: assuntoEmail(d), htmlContent: htmlEmail(d), textContent: textoEmail(d) }),
+    });
+    if (r.ok) return { ok: true };
+    return { ok: false, erro: `Brevo ${r.status}: ${(await r.text()).slice(0, 160)}` };
+  } catch (e) { return { ok: false, erro: `Rede: ${String(e).slice(0, 160)}` }; }
+}
+
+export async function tratar(req: Request, env: Env): Promise<Response> {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (req.method !== "POST") return resp(405, { ok: false, erro: "Método não permitido." });
+  const auth = req.headers.get("authorization") ?? "";
+  if (!/^Bearer\s+\S+$/.test(auth)) return resp(401, { ok: false, erro: "Entre no sistema para sincronizar." });
+  const jwt = auth.replace(/^Bearer\s+/, "");
+  let corpo: { acao?: string; email?: string } = {};
+  try { corpo = await req.json(); } catch { /* corpo vazio = processar */ }
+  const acao = corpo.acao === "convidar" ? "convidar" : "processar";
+
+  const ver = await rpc(env, acao === "convidar" ? "acessos_autorizado" : "sync_autorizado", {}, env.anon, jwt);
+  if (!ver.ok || ver.json !== true) return resp(403, { ok: false, erro: acao === "convidar" ? "Somente o proprietário convida acessos." : "Seu perfil não pode sincronizar." });
+
+  if (acao === "convidar") {
+    const email = String(corpo.email ?? "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) return resp(422, { ok: false, erro: "E-mail inválido." });
+    const r = await fetch(`${env.url}/auth/v1/invite`, { method: "POST", headers: { "Content-Type": "application/json", apikey: env.service, Authorization: `Bearer ${env.service}` }, body: JSON.stringify({ email }) });
+    if (r.ok) return resp(200, { ok: true, convidado: email });
+    const t = await r.text();
+    return resp(422, { ok: false, erro: /already|registered|exists/i.test(t) ? "Esse e-mail já tem cadastro de acesso." : `Não foi possível enviar o convite (${r.status}).` });
+  }
+
+  const res = await rpc(env, "_sync_reservar", { p_limite: 20 }, env.service);
+  if (!res.ok) return resp(500, { ok: false, erro: "Falha ao ler a fila." });
+  const jobs: Job[] = Array.isArray(res.json) ? res.json : [];
+  let ok = 0, erro = 0; const detalhes: { tipo: string; ok: boolean; erro?: string }[] = [];
+  for (const j of jobs) {
+    let r: { ok: boolean; erro?: string };
+    if (j.tipo === "planilha_criar") r = await enviarPlanilha(env, "criar", j.dados);
+    else if (j.tipo === "planilha_excluir") r = await enviarPlanilha(env, "excluir", j.dados);
+    else r = await enviarEmail(env, j.dados as unknown as DadosEmail & { destinatarios: string[] });
+    await rpc(env, "_sync_marcar", { p_ids: j.ids, p_ok: r.ok, p_erro: r.erro ?? null }, env.service);
+    if (r.ok) ok++; else erro++;
+    detalhes.push({ tipo: j.tipo, ok: r.ok, ...(r.erro ? { erro: r.erro } : {}) });
+  }
+  return resp(200, { ok: true, processados: jobs.length, enviados: ok, com_erro: erro, detalhes });
+}
+
+if (typeof Deno !== "undefined") {
+  Deno.serve((req: Request) => tratar(req, {
+    url: Deno.env.get("SUPABASE_URL")!, anon: Deno.env.get("SUPABASE_ANON_KEY")!, service: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    appsUrl: Deno.env.get("APPS_SCRIPT_URL"), sheetsSecret: Deno.env.get("SHEETS_HMAC_SECRET"),
+    brevo: Deno.env.get("BREVO_API_KEY"), from: Deno.env.get("MAIL_FROM_EMAIL"), fromNome: Deno.env.get("MAIL_FROM_NAME"),
+  }));
+}
