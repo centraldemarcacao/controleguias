@@ -17,6 +17,19 @@ function instalarGatilho() {
   ScriptApp.newTrigger('onFormSubmit').forSpreadsheet(SpreadsheetApp.getActive()).onFormSubmit().create();
 }
 
+/** Executar UMA vez: cria o Form "Entrega de guias", liga a esta planilha e instala o gatilho. */
+function criarFormulario() {
+  var ss = SpreadsheetApp.getActive();
+  var f = FormApp.create('Entrega de guias');
+  f.setDescription('Informe os nomes dos pacientes cujas guias estao sendo entregues.');
+  f.addParagraphTextItem().setTitle('Nomes dos pacientes').setHelpText('Um nome por linha.').setRequired(true);
+  f.addTextItem().setTitle('Destinatário').setHelpText('Opcional. Se ficar em branco, assume ' + DESTINATARIO_PADRAO + '.');
+  f.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+  instalarGatilho();
+  Logger.log('Link para enviar a ' + DESTINATARIO_PADRAO + ' (so o Form): ' + f.getPublishedUrl());
+  Logger.log('Link de edicao (so seu): ' + f.getEditUrl());
+}
+
 function onFormSubmit(e) {
   var props = PropertiesService.getScriptProperties();
   var segredo = props.getProperty('FORMS_HMAC_SECRET'), url = props.getProperty('FUNCTION_URL');
