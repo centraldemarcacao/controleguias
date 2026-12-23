@@ -410,7 +410,7 @@ begin
 
     -- reservar jobs: planilha com nome, e-mail para a Recepção
     v_res := public._sync_reservar(20);
-    perform t.afirma('reserva monta payload da planilha com o vínculo', v_res::text like '%"planilha_criar"%' and v_res::text like '%Paula Prado%' and v_res::text like '%' || (select sync_id::text from public.guides where id = v_gid) || '%', left(v_res::text, 300));
+    perform t.afirma('reserva monta payload da planilha com o vínculo', v_res::text like '%"planilha_lote"%' and v_res::text like '%Paula Prado%' and v_res::text like '%' || (select sync_id::text from public.guides where id = v_gid) || '%', left(v_res::text, 300));
     perform t.afirma('e-mail vai para o setor da localização', v_res::text like '%"email_criar"%' and v_res::text like '%recep@x%' and v_res::text not like '%central@x%', left(v_res::text, 400));
     perform public._sync_marcar((select array_agg(id) from public.sync_fila where guide_id = v_gid and tipo = 'planilha_criar'), true);
     perform public._sync_marcar((select array_agg(id) from public.sync_fila where guide_id = v_gid and tipo = 'email_criar'), false, 'Brevo 401');
@@ -485,6 +485,93 @@ begin
     perform t.afirma('reserva da fila é só do service_role', r like 'ERRO:%permission denied%', r);
     r := t.como('central@x', 'select count(*) from public.sync_fila');
     perform t.afirma('cliente não lê a fila direto', r like 'ERRO:%permission denied%', r);
+  end;
+
+  -- 15. REMESSAS: destinatários, envio em lote (cada paciente com o seu convênio), e-mail, planilha, etiquetas
+  declare v_dest bigint; v_sus bigint; v_part bigint; v_rem bigint; v_conv2 bigint; v_gid bigint; v_res jsonb;
+  begin
+    select id into v_sus from public.convenios where nome_norm = 'sus';
+    select id into v_part from public.convenios where nome_norm = 'particular';
+    select id into v_conv2 from public.convenios where nome_norm = 'unimed nacional';
+    update public.sync_fila set status = 'cancelado' where status in ('pendente', 'enviando', 'erro');
+    r := t.e('recep@x', $q$public.destinatario_salvar(null, 'Thalita', 'thalita@exemplo.org')$q$);
+    perform t.afirma('recepção não cadastra destinatário', r like 'ERRO:%Seu perfil%', r);
+    r := t.e('central@x', $q$public.destinatario_salvar(null, 'Thalita', 'sem-arroba')$q$);
+    perform t.afirma('e-mail inválido é recusado', r like 'ERRO:%e-mail válido%', r);
+    j := t.j('central@x', $q$public.destinatario_salvar(null, 'Thalita Lima', 'Thalita@Exemplo.org')$q$);
+    v_dest := (j -> 'destinatario' ->> 'id')::bigint;
+    perform t.afirma('cria destinatário (e-mail normalizado)', (j ->> 'ok') = 'true' and (j -> 'destinatario' ->> 'email') = 'thalita@exemplo.org', j::text);
+    r := t.e('central@x', $q$public.destinatario_salvar(null, 'thalita  lima', 'outro@exemplo.org')$q$);
+    perform t.afirma('destinatário duplicado é recusado', r like 'ERRO:%Já existe%', r);
+
+    r := t.e('recep@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest, '[{"nome":"Ana Souza","convenio_id":' || v_sus || '}]'));
+    perform t.afirma('só a Central envia remessa', r like 'ERRO:%Seu perfil%', r);
+    r := t.e('central@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest, '[]'));
+    perform t.afirma('remessa vazia é recusada', r like 'ERRO:%pelo menos um paciente%', r);
+    r := t.e('central@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest, '[{"nome":"Ana Souza","convenio_id":null}]'));
+    perform t.afirma('cada paciente precisa de convênio', r like 'ERRO:%Escolha o convênio de "Ana Souza"%', r);
+    r := t.e('central@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest, '[{"nome":"Ana Souza","convenio_id":' || v_sus || '},{"nome":"Rua 12345","convenio_id":' || v_sus || '}]'));
+    perform t.afirma('nome inválido recusa a remessa inteira', r like 'ERRO:%' and not exists (select 1 from public.guides where patient_name = 'Ana Souza'), r);
+    perform t.afirma('remessa recusada não grava nada', (select count(*) from public.remessas) = 0);
+
+    j := t.j('central@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest,
+         '[{"nome":"Jurema Brito","convenio_id":' || v_sus || '},{"nome":"Carolina Silvestre","convenio_id":' || v_conv2 || '},{"nome":"Tadeu Silva","convenio_id":' || v_part || '}]'));
+    v_rem := (j -> 'remessa' ->> 'id')::bigint;
+    perform t.afirma('envia a remessa com 3 pacientes', (j ->> 'ok') = 'true' and jsonb_array_length(j -> 'itens') = 3 and (j -> 'remessa' ->> 'destinatario') = 'Thalita Lima', left(j::text, 300));
+    perform t.afirma('cada guia tem o seu convênio', (select count(distinct convenio_id) from public.guides where remessa_id = v_rem) = 3);
+    perform t.afirma('devolve o remetente para a etiqueta', (j -> 'remessa' ->> 'enviado_por') is not null and length(j -> 'remessa' ->> 'enviado_por') > 1);
+    perform t.afirma('fila: 1 e-mail + 3 linhas de planilha, sem nome',
+      (select count(*) from public.sync_fila where remessa_id = v_rem and tipo = 'email_remessa' and status = 'pendente') = 1
+      and (select count(*) from public.sync_fila f join public.guides g on g.id = f.guide_id where g.remessa_id = v_rem and f.tipo = 'planilha_criar') = 3
+      and not exists (select 1 from public.sync_fila f where f::text ilike '%jurema%'));
+    v_res := public._sync_reservar(20);
+    perform t.afirma('e-mail vai ao destinatário, com nomes e convênios',
+      v_res::text like '%"email_remessa"%' and v_res::text like '%thalita@exemplo.org%' and v_res::text like '%Jurema Brito%' and v_res::text like '%Carolina Silvestre%'
+      and v_res::text like '%Tadeu Silva%' and v_res::text like '%Unimed Nacional%' and v_res::text like '%"enviado_por"%', left(v_res::text, 500));
+    perform t.afirma('e-mail é o primeiro job (envio rápido)', (v_res::jsonb -> 0 ->> 'tipo') = 'email_remessa');
+    perform t.afirma('planilha em um único lote com destinatário e remetente',
+      v_res::text like '%"planilha_lote"%' and (select count(*) from jsonb_array_elements(v_res::jsonb) x where x ->> 'tipo' = 'planilha_lote') = 1
+      and v_res::text like '%"destinatario": "Thalita Lima"%' and v_res::text like '%"remessa": "' || v_rem || '"%', left(v_res::text, 500));
+    perform t.afirma('e-mail da remessa não vai ao setor', v_res::text not like '%recep@x%');
+    perform public._sync_marcar((select array_agg(id) from public.sync_fila where remessa_id = v_rem), true);
+    perform public._sync_marcar((select array_agg(f.id) from public.sync_fila f join public.guides g on g.id = f.guide_id where g.remessa_id = v_rem), true);
+    j := t.j('central@x', 'public.sync_status()');
+    perform t.afirma('status lista o e-mail da remessa pelo destinatário', j::text like '%Thalita Lima%' and j::text not like '%Jurema%', left(j::text, 300));
+
+    j := t.j('central@x', 'public.remessas_recentes()');
+    perform t.afirma('histórico traz os itens para reimprimir etiquetas', jsonb_array_length(j -> 0 -> 'itens') = 3 and (j -> 0 ->> 'destinatario') = 'Thalita Lima', left(j::text, 300));
+    r := t.e('recep@x', 'public.remessas_recentes()');
+    perform t.afirma('recepção não vê remessas', r like 'ERRO:%Seu perfil%', r);
+    j := t.j('central@x', format('public.guias_custodia(%L::jsonb)', '{"q":"tadeu"}'));
+    perform t.afirma('guia da remessa é localizável pelo nome', j::text like '%Tadeu Silva%' and j::text like '%Particular%', left(j::text, 200));
+
+    -- excluir uma guia da remessa: some do histórico e do e-mail pendente de reenvio
+    j := t.j('central@x', 'public.remessas_recentes()');
+    v_gid := (j -> 0 -> 'itens' -> 0 ->> 'guide_id')::bigint;
+    j := t.j('central@x', format('public.guia_excluir(%s, ''1111'')', v_gid));
+    perform t.afirma('exclui guia de uma remessa', (j ->> 'ok') = 'true', j::text);
+    j := t.j('central@x', 'public.remessas_recentes()');
+    perform t.afirma('guia excluída sai do histórico (nome apagado)', jsonb_array_length(j -> 0 -> 'itens') = 2 and j::text not like '%excluído%', left(j::text, 300));
+    perform public.sync_reprocessar();
+    update public.sync_fila set status = 'pendente' where remessa_id = v_rem;
+    v_res := public._sync_reservar(20);
+    perform t.afirma('reenvio do e-mail não inclui a guia excluída', v_res::text like '%"email_remessa"%' and v_res::text not like '%Jurema%' and v_res::text like '%Tadeu%', left(v_res::text, 400));
+
+    -- destinatário: desativar, excluir
+    j := t.j('central@x', format('public.destinatario_salvar(%s, %L, %L, false)', v_dest, 'Thalita Lima', 'thalita@exemplo.org'));
+    r := t.e('central@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest, '[{"nome":"Ana Souza","convenio_id":' || v_sus || '}]'));
+    perform t.afirma('destinatário desativado não recebe remessa', r like 'ERRO:%desativado%', r);
+    r := t.e('central@x', format('public.destinatario_excluir(%s)', v_dest));
+    perform t.afirma('destinatário com remessa só se desativa', r like 'ERRO:%Desative%', r);
+    j := t.j('central@x', $q$public.destinatario_salvar(null, 'Provisório', 'prov@exemplo.org')$q$);
+    j := t.j('central@x', format('public.destinatario_excluir(%s)', (j -> 'destinatario' ->> 'id')));
+    perform t.afirma('destinatário sem remessa é excluído', (j ->> 'ok') = 'true', j::text);
+    perform t.afirma('auditoria da remessa sem nomes', exists (select 1 from public.auditoria where acao = 'REMESSA_ENVIADA')
+                     and not exists (select 1 from public.auditoria where acao in ('REMESSA_ENVIADA', 'DESTINATARIO_CRIADO') and detalhes::text ilike '%jurema%'));
+    r := t.como('central@x', 'select count(*) from public.remessas');
+    perform t.afirma('cliente não lê remessas nem destinatários direto', r like 'ERRO:%permission denied%'
+                     and t.como('central@x', 'select count(*) from public.destinatarios') like 'ERRO:%permission denied%');
+    perform t.afirma('anon não usa remessas', t.como('anon', 'select public.remessa_enviar(1, ''[]''::jsonb)') like 'ERRO:%permission denied%');
   end;
 
   perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada());

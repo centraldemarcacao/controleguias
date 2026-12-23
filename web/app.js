@@ -80,13 +80,22 @@
     if (Date.now() > E.sess.exp) await renovar();
     return http('/functions/v1/' + nome, { corpo, token: E.sess.access_token });
   }
-  // processa a fila na hora e devolve um texto curto para o aviso na tela
+  // processa a fila na hora (até 4 passadas, pois a planilha sai em lotes) e devolve um texto curto para o aviso na tela
   async function sincronizar() {
     try {
-      const r = await fn('guia-sync', { acao: 'processar' });
-      if (!r.processados) return { ok: true, texto: 'Planilha e e-mail em dia.' };
-      if (r.com_erro) { const d = (r.detalhes || []).find((x) => !x.ok); return { ok: false, texto: `Sincronização com pendência${d && d.erro ? ': ' + d.erro : ''}. Use "Reprocessar" na aba Sincronização.` }; }
-      return { ok: true, texto: 'Planilha atualizada e e-mail enviado ao setor.' };
+      const det = []; let passou = 0;
+      for (let i = 0; i < 4; i += 1) {
+        const r = await fn('guia-sync', { acao: 'processar' });
+        if (!r.processados) break;
+        passou += r.processados; det.push(...(r.detalhes || []));
+      }
+      if (!passou) return { ok: true, texto: 'Planilha e e-mail em dia.' };
+      const email = det.filter((d) => /^email/.test(d.tipo)), plan = det.filter((d) => /^planilha/.test(d.tipo));
+      const partes = []; let ok = true;
+      const resumo = (lista, nomeOk, nomeErro) => { if (!lista.length) return; const e = lista.find((d) => !d.ok);
+        if (e) { ok = false; partes.push(`${nomeErro}${e.erro ? ' (' + e.erro + ')' : ''}`); } else partes.push(nomeOk); };
+      resumo(email, 'E-mail enviado', 'E-mail NÃO enviado'); resumo(plan, 'Planilha atualizada', 'Planilha NÃO atualizada');
+      return { ok, texto: partes.join('. ') + (ok ? '.' : '. Use "Reprocessar" na aba Sincronização.'), email: email.length ? !email.some((d) => !d.ok) : null, planilha: plan.length ? !plan.some((d) => !d.ok) : null };
     } catch (e) { return { ok: false, texto: `Sem sincronizar agora (${e.message}). Tente em "Reprocessar" na aba Sincronização.` }; }
   }
   let cacheConv = null;
@@ -470,7 +479,7 @@
   function iniciarApp() {
     mostrar('app'); const p = E.perfil;
     $('#quem').textContent = `${p.nome} · ${PAPEL[p.papel]}${p.sector_name ? ' · ' + p.sector_name : ''}`;
-    const ORDEM = ['operacao', 'painel', 'cadastro', 'convenios', 'fechamento', 'alertas', 'sync', 'gestao'];
+    const ORDEM = ['enviar', 'operacao', 'painel', 'destinatarios', 'convenios', 'fechamento', 'alertas', 'sync', 'gestao'];
     const lista = ORDEM.map((i) => E.abas[i]).filter((a) => a && a.papeis.includes(p.papel));
     $('#nav').innerHTML = lista.map((a) => `<button data-aba="${a.id}" data-ico="${a.ico}">${esc(a.titulo)}${a.id === 'alertas' ? ' <span class="badge" id="nav-badge-alertas" hidden>0</span>' : ''}</button>`).join('');
     $('#nav').onclick = (ev) => { const b = ev.target.closest('[data-aba]'); if (b) irPara(b.dataset.aba); };

@@ -102,3 +102,11 @@ Resumo: busca e controle pelo **nome**; Thalita acessa **apenas o Google Forms**
 Cadastro só com **nome + convênio + localização**; **excluir guia** (lógica, apaga o nome); **CRUD de convênios**; **Acessos** (proprietário);
 **sincronização imediata** com a planilha Google (Apps Script) e **e-mail formal** ao setor (Brevo grátis), com status e "Reprocessar".
 Implantação e checklist: **`integracoes/google-forms/GUIA_DEPLOY_GRATUITO.md`**.
+
+## v10 — fluxo simples: Enviar guias (remessa)
+1. **Destinatários:** cadastre nome + e-mail de quem recebe as guias (aba *Destinatários*).
+2. **Enviar guias:** escolha o destinatário, adicione os pacientes **um por um** (nome + convênio de cada um) e clique em **Enviar**.
+3. No mesmo clique: **e-mail** ao destinatário com nomes e convênios; **planilha** Google preenchida (uma linha por guia, com destinatário e remetente);
+   **etiquetas** abertas para imprimir em **uma folha A4** (cada etiqueta com *Para* e *De*). *Últimas remessas* permite reimprimir e excluir guias.
+- Não precisa de Google Form. O Apps Script só recebe as linhas da planilha (`Planilha.gs`); o e-mail sai pelo Brevo (gratuito).
+- As guias entram na Central (custódia continua disponível em *Operação Rápida*). Migração: `10_remessas.sql`.

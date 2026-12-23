@@ -6,7 +6,7 @@ DB=${1:-controle_guias_e2e}
 psql -v ON_ERROR_STOP=1 -qc "drop database if exists $DB" postgres
 psql -v ON_ERROR_STOP=1 -qc "create database $DB" postgres
 psql -v ON_ERROR_STOP=1 -q -d "$DB" -f tests/00_stubs_supabase.sql
-for f in schema.sql 02_guias.sql 03_alertas_conciliacao.sql 04_painel_gestor.sql 05_lote_etiquetas.sql 06_mfa.sql 07_push_integracao.sql 08_forms_lotes.sql 09_convenios_sync.sql; do
+for f in schema.sql 02_guias.sql 03_alertas_conciliacao.sql 04_painel_gestor.sql 05_lote_etiquetas.sql 06_mfa.sql 07_push_integracao.sql 08_forms_lotes.sql 09_convenios_sync.sql 10_remessas.sql; do
   psql -v ON_ERROR_STOP=1 -q -d "$DB" -f "$f" >/dev/null 2>&1 || { echo "falhou: $f" >&2; exit 1; }
 done
 psql -v ON_ERROR_STOP=1 -q -d "$DB" >/dev/null <<'SQL'

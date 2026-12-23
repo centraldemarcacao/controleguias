@@ -1,131 +1,9 @@
-/* Controle de Guias — abas Cadastro/Lote, Auditoria & Fechamento e Gestão. Usa o núcleo exposto em window.CG (app.js). */
+/* Controle de Guias — abas Auditoria & Fechamento, Gestão, Convênios, Sincronização e Acessos. Usa o núcleo exposto em window.CG (app.js). */
 (() => {
   'use strict';
   const { $, $$, esc, rpc, acao, toast, fmtDH, fmtData, fmtH, STATUS, TIPO, ACAO, PAPEL, KIND, SETOR_NOME, pill, abrirAcao, abrirDetalhe, baixarTabela, estado: E, registrarAba } = window.CG;
   const TZ = (window.APP_CONFIG || {}).TIMEZONE || 'America/Fortaleza';
   const hoje = (delta = 0) => new Date(Date.now() + delta * 864e5).toLocaleDateString('sv-SE', { timeZone: TZ });
-
-  /* ================= leitura de planilhas (CSV e XLSX, sem bibliotecas) ================= */
-  function lerCsv(texto) {
-    texto = texto.replace(/^\ufeff/, ''); const sep = (texto.split('\n')[0].match(/;/g) || []).length >= (texto.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
-    const linhas = []; let l = [], c = '', asp = false;
-    for (let i = 0; i < texto.length; i += 1) {
-      const ch = texto[i];
-      if (asp) { if (ch === '"') { if (texto[i + 1] === '"') { c += '"'; i += 1; } else asp = false; } else c += ch; }
-      else if (ch === '"') asp = true; else if (ch === sep) { l.push(c); c = ''; }
-      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && texto[i + 1] === '\n') i += 1; l.push(c); c = ''; if (l.some((x) => x.trim() !== '')) linhas.push(l); l = []; }
-      else c += ch;
-    }
-    l.push(c); if (l.some((x) => x.trim() !== '')) linhas.push(l); return linhas;
-  }
-  async function inflar(bytes) { const ds = new DecompressionStream('deflate-raw'); const r = new Response(new Blob([bytes]).stream().pipeThrough(ds)); return new Uint8Array(await r.arrayBuffer()); }
-  async function lerXlsx(buf) {
-    const dv = new DataView(buf), u8 = new Uint8Array(buf); let fim = -1;
-    for (let i = u8.length - 22; i >= 0; i -= 1) if (dv.getUint32(i, true) === 0x06054b50) { fim = i; break; }
-    if (fim < 0) throw new Error('Arquivo XLSX inválido.');
-    const n = dv.getUint16(fim + 10, true); let p = dv.getUint32(fim + 16, true); const arq = {};
-    for (let k = 0; k < n; k += 1) {
-      const met = dv.getUint16(p + 10, true), csz = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
-      const nome = new TextDecoder().decode(u8.slice(p + 46, p + 46 + nl)); p += 46 + nl + el + cl;
-      if (!/^xl\/(sharedStrings\.xml|worksheets\/sheet1\.xml)$/.test(nome)) continue;
-      const lnl = dv.getUint16(off + 26, true), lel = dv.getUint16(off + 28, true), dados = u8.slice(off + 30 + lnl + lel, off + 30 + lnl + lel + csz);
-      arq[nome] = new TextDecoder().decode(met === 0 ? dados : await inflar(dados));
-    }
-    const xml = (t) => new DOMParser().parseFromString(t, 'application/xml');
-    const ss = arq['xl/sharedStrings.xml'] ? Array.from(xml(arq['xl/sharedStrings.xml']).getElementsByTagName('si')).map((si) => Array.from(si.getElementsByTagName('t')).map((t) => t.textContent).join('')) : [];
-    if (!arq['xl/worksheets/sheet1.xml']) throw new Error('A primeira planilha não foi encontrada.');
-    const col = (r) => r.replace(/\d+/g, '').split('').reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-    return Array.from(xml(arq['xl/worksheets/sheet1.xml']).getElementsByTagName('row')).map((row) => {
-      const l = []; Array.from(row.getElementsByTagName('c')).forEach((c) => {
-        const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0], is = c.getElementsByTagName('t')[0];
-        l[col(c.getAttribute('r'))] = t === 's' && v ? ss[Number(v.textContent)] : t === 'inlineStr' && is ? is.textContent : v ? v.textContent : '';
-      }); return Array.from(l, (x) => x ?? '');
-    }).filter((l) => l.some((x) => String(x).trim() !== ''));
-  }
-  const CAMPOS = { guide_number: ['numero', 'número', 'guia', 'n guia', 'nº guia', 'guide_number', 'numero da guia', 'número da guia'], patient_name: ['paciente', 'nome', 'nome do paciente', 'patient_name'],
-    guide_type: ['tipo', 'guide_type'], payer_type: ['pagador', 'payer_type', 'convenio/sus', 'sus/convenio', 'tipo pagador'],
-    valid_until: ['validade', 'valid_until', 'valida ate', 'válida até'], total_sessions: ['sessoes', 'sessões', 'total_sessions', 'total sessoes', 'total de sessões'] };
-  function paraLinhas(tab) {
-    const norm = (s) => String(s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const cab = tab[0].map(norm); const mapa = {};
-    Object.entries(CAMPOS).forEach(([k, nomes]) => { const i = cab.findIndex((c) => nomes.map(norm).includes(c)); if (i >= 0) mapa[k] = i; });
-    ['patient_name', 'guide_type'].forEach((k) => { if (mapa[k] == null) throw new Error(`Coluna obrigatória não encontrada: ${k === 'patient_name' ? 'Paciente (nome)' : 'Tipo'}.`); });
-    return tab.slice(1).map((l) => { const o = {}; Object.entries(mapa).forEach(([k, i]) => { o[k] = String(l[i] ?? '').trim(); }); return o; });
-  }
-
-  /* ================= ABA Cadastro / Lote ================= */
-  const cadastro = (() => {
-    let linhasImp = null, recentes = [];
-    const raiz = () => $('#aba-cadastro');
-    function montar() {
-      raiz().innerHTML = `<div class="grade g2"><form class="card" id="cd-form"><h2 data-ico="mais">Nova guia</h2>
-        <label>Paciente — nome <small>(somente o nome; sem CPF, matrícula ou diagnóstico)</small><input name="ref" required maxlength="120" autocomplete="off" autofocus></label>
-        <div class="linha"><label>Convênio<select name="conv" required><option value="">Carregando…</option></select></label>
-        <label>Onde a guia está<select name="local">${Object.entries(SETOR_NOME).map(([c, n]) => `<option value="${c}">${n}</option>`).join('')}</select></label></div>
-        <details class="mais"><summary>Mais opções</summary>
-          <label>Número da guia <small>(opcional; se vazio o sistema gera)</small><input name="num" maxlength="40" autocapitalize="characters"></label>
-          <div class="linha"><label>Tipo<select name="tipo"><option value="consultation">Consulta</option><option value="treatment">Tratamento / Quimioterapia</option></select></label>
-          <label>Validade<input name="val" type="date"></label></div>
-          <label id="cd-sess-w" hidden>Total de sessões do ciclo<input name="sess" type="number" min="1" max="500"></label>
-          <label>PIN <small>(opcional: confirma o cadastro)</small><input name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
-          <label>Observação<input name="notas" maxlength="200" autocomplete="off"></label></details>
-        <p class="msg er" id="cd-erro" role="alert" hidden></p><button class="btn" type="submit" id="cd-ok">Cadastrar guia</button></form>
-        <div class="card"><h2 data-ico="upload">Importar lote (CSV ou XLSX)</h2>
-        <p class="dica">Colunas: Paciente (nome), Tipo (consulta/tratamento), Pagador (SUS/convênio/particular), Número da guia (opcional), Validade, Sessões. Primeiro simule: nada é gravado até você confirmar.</p>
-        <div class="linha"><button class="btn sec fixo mini" id="cd-modelo" data-ico="baixar">Baixar modelo CSV</button></div>
-        <label>Arquivo<input id="cd-arq" type="file" accept=".csv,.xlsx,text/csv"></label><div id="cd-previa"></div></div></div>
-        <div class="card"><h2>Guias cadastradas nas últimas 24 h</h2><div id="cd-recentes"></div></div>`;
-      const f = $('#cd-form');
-      const ajusta = () => { $('#cd-sess-w').hidden = f.tipo.value !== 'treatment'; };
-      f.tipo.addEventListener('change', ajusta); ajusta();
-      CG.convenios(true).then((l) => { const at = l.filter((c) => c.ativo);
-        f.conv.innerHTML = '<option value="">Escolha…</option>' + at.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join(''); }).catch((e) => { f.conv.innerHTML = '<option value="">(erro ao carregar)</option>'; toast(e.message, true); });
-      f.addEventListener('submit', async (ev) => {
-        ev.preventDefault(); const er = $('#cd-erro'); er.hidden = true; const ok = $('#cd-ok'); ok.disabled = true;
-        try {
-          const r = await acao('guia_registrar', { p_patient_name: f.ref.value.trim(), p_convenio_id: Number(f.conv.value) || null, p_local: f.local.value,
-            p_guide_type: f.tipo.value, p_guide_number: f.num.value.trim().toUpperCase() || null, p_valid_until: f.val.value || null,
-            p_total_sessions: f.tipo.value === 'treatment' ? Number(f.sess.value) || null : null, p_pin: f.pin.value || null, p_notas: f.notas.value.trim() || null });
-          const nome = f.ref.value.trim(), local = f.local.value, conv = f.conv.value;
-          f.reset(); f.local.value = local; f.conv.value = conv; ajusta(); f.ref.focus();
-          toast(`Guia ${r.guia.guide_number} cadastrada em ${SETOR_NOME[r.guia.sector_code] || ''}. Sincronizando…`);
-          await recentesCarregar(); const s2 = await CG.sincronizar(); toast(`Guia ${r.guia.guide_number} cadastrada. ${s2.texto}`, !s2.ok);
-        } catch (e) { er.textContent = e.message; er.hidden = false; } finally { f.pin.value = ''; ok.disabled = false; }
-      });
-      $('#cd-modelo').addEventListener('click', () => baixarTabela('modelo-importacao-guias', ['Paciente', 'Tipo', 'Pagador', 'Número da guia', 'Validade', 'Sessões'],
-        [['Maria Souza', 'tratamento', 'convenio', '', hoje(60).split('-').reverse().join('/'), '6'], ['João Pereira', 'consulta', 'SUS', '', '', '']], 'csv'));
-      $('#cd-arq').addEventListener('change', simular);
-    }
-    async function simular() {
-      const arq = $('#cd-arq').files[0]; const out = $('#cd-previa'); linhasImp = null; out.innerHTML = '';
-      if (!arq) return;
-      try {
-        const tab = /\.xlsx$/i.test(arq.name) ? await lerXlsx(await arq.arrayBuffer()) : lerCsv(await arq.text());
-        if (tab.length < 2) throw new Error('O arquivo não tem linhas de dados.');
-        linhasImp = paraLinhas(tab); const r = await acao('guia_importar', { p_linhas: linhasImp, p_simular: true, p_pin: null });
-        out.innerHTML = `<p class="msg ${r.com_erro ? 'av' : 'ok'}"><b>Simulação:</b> ${r.validas} válida(s), ${r.com_erro} com erro. Nada foi gravado.</p>
-          <div class="tabela-wrap"><table><thead><tr><th>Linha</th><th>Guia</th><th>Resultado</th></tr></thead><tbody>${r.linhas.map((l) => `<tr class="${l.ok ? '' : 'linha-er'}"><td>${l.linha}</td><td>${esc(l.guide_number)}</td><td>${l.ok ? 'OK' : esc(l.erro)}</td></tr>`).join('')}</tbody></table></div>
-          ${r.validas ? `<label>PIN para confirmar<input id="cd-imp-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label><button class="btn" id="cd-imp-ok">Importar ${r.validas} guia(s) válida(s)</button>` : ''}`;
-        const ok = $('#cd-imp-ok'); if (ok) ok.addEventListener('click', confirmar);
-      } catch (e) { out.innerHTML = `<p class="msg er">${esc(e.message)}</p>`; }
-    }
-    async function confirmar() {
-      const b = $('#cd-imp-ok'); b.disabled = true;
-      try {
-        const r = await acao('guia_importar', { p_linhas: linhasImp, p_simular: false, p_pin: $('#cd-imp-pin').value || null });
-        toast(`${r.validas} guia(s) importada(s)${r.com_erro ? `, ${r.com_erro} com erro` : ''}.`); $('#cd-arq').value = ''; $('#cd-previa').innerHTML = '';
-        await recentesCarregar(); const s2 = await CG.sincronizar(); if (!s2.ok) toast(s2.texto, true);
-      } catch (e) { toast(e.message, true); b.disabled = false; }
-    }
-    async function recentesCarregar() {
-      try { recentes = await rpc('guias_recentes', { p_horas: 24 });
-        $('#cd-recentes').innerHTML = recentes.length ? `<div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Guia</th><th>Convênio</th><th>Onde está</th><th>Cadastrada</th><th></th></tr></thead><tbody>${recentes.map((g) => `<tr><td><b>${esc(g.patient_name)}</b></td><td>${esc(g.guide_number)}<br><small>${esc(TIPO[g.guide_type])}</small></td><td>${esc(g.convenio_nome || g.payer_type)}</td><td>${esc(g.sector_name)}</td><td>${fmtDH(g.created_at)}</td><td><button class="btn mini sec perigo-txt" data-excluir="${g.id}" data-ico="lixeira" aria-label="Excluir guia ${esc(g.guide_number)}">Excluir</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio"><span data-ico="arquivo"></span><p>Nenhuma guia cadastrada nas últimas 24 horas.</p></div>';
-        $('#cd-recentes').onclick = async (ev) => { const b = ev.target.closest('[data-excluir]'); if (!b) return; const g = recentes.find((x) => x.id === Number(b.dataset.excluir)); if (g) CG.excluirGuia(g); };
-      } catch (e) { $('#cd-recentes').innerHTML = `<p class="msg er">${esc(e.message)}</p>`; }
-    }
-    return { async carregar() { if (!$('#cd-form')) montar(); await recentesCarregar(); } };
-  })();
-
 
   /* ================= ABA Auditoria & Fechamento ================= */
   const fechamento = (() => {
@@ -291,7 +169,7 @@
   })();
 
   /* ================= ABA Sincronização (planilha Google, e-mail e lotes do Forms) ================= */
-  const TIPO_SYNC = { planilha_criar: 'Planilha — incluir guia', planilha_excluir: 'Planilha — remover guia', email_criar: 'E-mail ao setor' };
+  const TIPO_SYNC = { planilha_criar: 'Planilha — incluir guia', planilha_excluir: 'Planilha — remover guia', email_criar: 'E-mail ao setor', email_remessa: 'E-mail ao destinatário' };
   const ST_SYNC = { pendente: ['aguardando', 'av'], enviando: ['enviando', 'av'], enviado: ['enviado', 'ok'], erro: ['erro', 'er'], cancelado: ['cancelado', ''] };
   const sync = (() => {
     const raiz = () => $('#aba-sync');
@@ -305,8 +183,8 @@
           <button class="btn fixo" id="sy-agora" data-ico="gerar">Sincronizar agora</button>${st.com_erro ? '<button class="btn sec fixo" id="sy-reproc" data-ico="gerar">Reprocessar os com erro</button>' : ''}</div>
           <p class="msg ${st.com_erro ? 'er' : st.pendentes ? 'av' : 'ok'}">${st.com_erro ? `<b>${st.com_erro}</b> envio(s) com erro.` : st.pendentes ? `<b>${st.pendentes}</b> envio(s) aguardando.` : 'Tudo sincronizado.'}</p>
           ${st.itens.length ? `<div class="tabela-wrap"><table><thead><tr><th>Quando</th><th>Guia</th><th>O que</th><th>Situação</th><th></th></tr></thead><tbody>${st.itens.map((i) => { const [t, c] = ST_SYNC[i.status];
-            return `<tr class="${i.status === 'erro' ? 'linha-er' : ''}"><td>${fmtDH(i.atualizado_em)}</td><td>${esc(i.guide_number || '(excluída)')}</td><td>${esc(TIPO_SYNC[i.tipo])}</td><td>${pill(t, c)}${i.erro ? `<br><small>${esc(i.erro)}</small>` : ''}</td>
-            <td>${i.status === 'erro' ? `<button class="btn mini sec" data-rp="${i.id}">Reprocessar</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="vazio"><span data-ico="nuvem"></span><p>Nenhum envio ainda. Cadastre uma guia para ver a sincronização aqui.</p></div>'}</div>
+            return `<tr class="${i.status === 'erro' ? 'linha-er' : ''}"><td>${fmtDH(i.atualizado_em)}</td><td>${i.remessa_id ? `Remessa ${i.remessa_id}<br><small>${esc(i.destinatario || '')}</small>` : esc(i.guide_number || '(excluída)')}</td><td>${esc(TIPO_SYNC[i.tipo])}</td><td>${pill(t, c)}${i.erro ? `<br><small>${esc(i.erro)}</small>` : ''}</td>
+            <td>${i.status === 'erro' ? `<button class="btn mini sec" data-rp="${i.id}">Reprocessar</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="vazio"><span data-ico="nuvem"></span><p>Nenhum envio ainda. Envie guias para ver a sincronização aqui.</p></div>'}</div>
           <div class="card"><h2 data-ico="upload">Lotes recebidos pelo Google Forms</h2><p class="dica">Registro de entrega a destinatário externo. Não altera a custódia das guias.</p>
           ${ls.length ? ls.map((l) => `<details class="lote"><summary><b>${esc(l.destinatario)}</b> · ${esc(l.tipo)} · ${(l.itens || []).length}/${l.total} · ${fmtDH(l.criado_em)}${l.rejeitados ? ` · ${l.rejeitados} recusado(s)` : ''}</summary>
             <div class="tabela-wrap"><table><thead><tr><th>#</th><th>Paciente</th><th>Guia</th></tr></thead><tbody>${(l.itens || []).map((i) => `<tr><td>${i.posicao}</td><td>${esc(i.paciente)}</td><td>${i.guia ? `<b>${esc(i.guia.guide_number)}</b> · ${esc(i.guia.sector_name || '')}` : '<span class="pill">sem guia</span>'}</td></tr>`).join('')}</tbody></table></div></details>`).join('') : '<div class="vazio"><span data-ico="upload"></span><p>Nenhum lote recebido.</p></div>'}</div>`;
@@ -356,7 +234,6 @@
     return { carregar };
   })();
 
-  registrarAba('cadastro', 'Cadastro / Lote', 'mais', ['central_guias'], cadastro);
   registrarAba('fechamento', 'Auditoria & Fechamento', 'escudo', window.CG.TODOS, fechamento);
   registrarAba('convenios', 'Convênios', 'tabela', window.CG.TODOS, convenios);
   registrarAba('sync', 'Sincronização', 'nuvem', ['central_guias', 'gestor', 'admin'], sync);

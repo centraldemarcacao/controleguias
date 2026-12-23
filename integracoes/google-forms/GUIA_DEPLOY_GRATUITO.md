@@ -47,16 +47,22 @@ Tela **Acessos** (só o proprietário): "Liberar novo acesso" envia o convite po
 - Cota do Apps Script ou do Brevo estourada: a guia continua salva; reprocesse depois. Nada é perdido.
 
 ## Checklist de testes manuais
-1. **Guia enxuta + planilha:** Cadastro → nome, convênio, local → Cadastrar. Em segundos a aba *Guias* da planilha ganha a linha; a aba Sincronização mostra "enviado".
+1. **Remessa:** Destinatários → cadastre Nome + e-mail. Enviar guias → escolha o destinatário, adicione 3 pacientes (cada um com o seu convênio) → Enviar. Confira: e-mail chegou ao destinatário (com nomes e convênios), a aba *Guias* da planilha ganhou 3 linhas, as etiquetas abriram numa única folha com *Para/De*, e a aba Sincronização mostra "enviado".
 2. **E-mail:** usuário ativo do setor escolhido recebe "Nova guia para <setor>" com o nome do paciente, quadro formal e botão. Cadastre 3 guias seguidas para o mesmo setor: pode chegar 1 e-mail agrupado.
 3. **Exclusão:** guia → Excluir → digite EXCLUIR + PIN. Some das telas e da planilha; no banco o nome vira `[excluído #n]`. Reprocessar não a traz de volta.
 4. **Falha controlada:** troque `APPS_SCRIPT_URL` por um valor errado, cadastre uma guia → toast "Sincronização com pendência…" e linha vermelha em Sincronização; corrija o segredo e clique **Reprocessar**.
 5. **Convênios:** criar → aparece no cadastro; desativar → some do cadastro (guias antigas mantêm); excluir só sem guias; SUS/Particular não excluem.
 6. **Localizar:** *Quem está com o quê* → filtro Convênio + Onde está + busca por nome → clique abre o histórico.
-7. **Acessos/RLS:** com outro usuário (Recepção): sem abas Cadastro/Acessos/Sincronização; `anon` sem acesso (rode `verificar_instalacao.sql`).
+7. **Acessos/RLS:** com outro usuário (Recepção): sem abas Enviar guias/Acessos/Sincronização; `anon` sem acesso (rode `verificar_instalacao.sql`).
 8. **Automático:** `bash supabase/tests/run_local.sh`, `node --experimental-strip-types supabase/functions/guia-sync/teste.mjs` e `python3 tests/e2e/run_e2e.py`.
 
 ## Rollback
 - Pausar a integração: `update public.parametros set valor='false' where chave='sync_ativo';` (a fila deixa de receber) e remova a implantação do Apps Script.
 - A exclusão lógica **não é reversível** (o nome é apagado de propósito). Faça backup (`backup.yml`) antes de usar em produção.
 - Voltar de versão: restaure o backup anterior à v9; as colunas novas são aditivas e não quebram a v8.
+
+
+## Atualização v10 (fluxo simples) — o que mudou no deploy
+- **Não é preciso Google Form nem `Code.gs`.** No Apps Script da planilha, cole apenas `Planilha.gs`, defina a propriedade `SHEETS_HMAC_SECRET` e implante como App da Web (a URL `/exec` vira o segredo `APPS_SCRIPT_URL` no Supabase).
+- Segredos do Supabase necessários: `APPS_SCRIPT_URL`, `SHEETS_HMAC_SECRET`, `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME`. (`FORMS_HMAC_SECRET` só se for usar o Forms.)
+- Permita pop-ups do site no navegador (a aba das etiquetas abre ao clicar em Enviar). Se for bloqueada, use *Reimprimir etiquetas* em *Últimas remessas*.

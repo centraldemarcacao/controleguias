@@ -4,7 +4,7 @@
 //   APPS_SCRIPT_URL, SHEETS_HMAC_SECRET            -> planilha (Apps Script Web App)
 //   BREVO_API_KEY, MAIL_FROM_EMAIL, MAIL_FROM_NAME -> e-mail (Brevo, plano gratuito)
 // SUPABASE_URL, SUPABASE_ANON_KEY e SUPABASE_SERVICE_ROLE_KEY são injetados automaticamente (service_role só aqui).
-import { assuntoEmail, htmlEmail, textoEmail, type DadosEmail } from "./email.ts";
+import { assuntoEmail, htmlEmail, textoEmail, assuntoRemessa, htmlRemessa, textoRemessa, type DadosEmail, type DadosRemessa } from "./email.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const enc = new TextEncoder();
@@ -20,7 +20,7 @@ export async function hmacHex(segredo: string, texto: string): Promise<string> {
 }
 
 type Env = { url: string; anon: string; service: string; appsUrl?: string; sheetsSecret?: string; brevo?: string; from?: string; fromNome?: string };
-type Job = { ids: number[]; tipo: "planilha_criar" | "planilha_excluir" | "email_criar"; dados: Record<string, unknown> };
+type Job = { ids: number[]; tipo: "planilha_criar" | "planilha_lote" | "planilha_excluir" | "email_criar" | "email_remessa"; dados: Record<string, unknown> };
 
 async function rpc(env: Env, nome: string, args: unknown, chave: string, jwt?: string): Promise<{ ok: boolean; status: number; json: any }> {
   const r = await fetch(`${env.url}/rest/v1/rpc/${nome}`, {
@@ -30,7 +30,7 @@ async function rpc(env: Env, nome: string, args: unknown, chave: string, jwt?: s
   return { ok: r.ok, status: r.status, json: j };
 }
 
-export async function enviarPlanilha(env: Env, op: "criar" | "excluir", dados: unknown, agora = Date.now()): Promise<{ ok: boolean; erro?: string }> {
+export async function enviarPlanilha(env: Env, op: "criar" | "criar_lote" | "excluir", dados: unknown, agora = Date.now()): Promise<{ ok: boolean; erro?: string }> {
   if (!env.appsUrl || !env.sheetsSecret) return { ok: false, erro: "Planilha não configurada (APPS_SCRIPT_URL / SHEETS_HMAC_SECRET)." };
   const ts = String(Math.floor(agora / 1000)), nonce = crypto.randomUUID(), payload = JSON.stringify(dados);
   const sig = await hmacHex(env.sheetsSecret, `${ts}.${nonce}.${op}.${payload}`);
@@ -42,18 +42,25 @@ export async function enviarPlanilha(env: Env, op: "criar" | "excluir", dados: u
   } catch (e) { return { ok: false, erro: `Rede: ${String(e).slice(0, 160)}` }; }
 }
 
-export async function enviarEmail(env: Env, d: DadosEmail & { destinatarios: string[] }): Promise<{ ok: boolean; erro?: string }> {
+async function enviarBrevo(env: Env, para: string[], assunto: string, html: string, texto: string, semDest: string): Promise<{ ok: boolean; erro?: string }> {
   if (!env.brevo || !env.from) return { ok: false, erro: "E-mail não configurado (BREVO_API_KEY / MAIL_FROM_EMAIL)." };
-  if (!d.destinatarios.length) return { ok: false, erro: "O setor não tem usuário ativo com e-mail cadastrado." };
+  if (!para.length) return { ok: false, erro: semDest };
   try {
     const r = await fetch("https://api.brevo.com/v3/smtp/email", {
       method: "POST", headers: { "api-key": env.brevo, "Content-Type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ sender: { name: env.fromNome || "Controle de Guias", email: env.from }, to: d.destinatarios.map((email) => ({ email })),
-        subject: assuntoEmail(d), htmlContent: htmlEmail(d), textContent: textoEmail(d) }),
+      body: JSON.stringify({ sender: { name: env.fromNome || "Controle de Guias", email: env.from }, to: para.map((email) => ({ email })), subject: assunto, htmlContent: html, textContent: texto }),
     });
     if (r.ok) return { ok: true };
     return { ok: false, erro: `Brevo ${r.status}: ${(await r.text()).slice(0, 160)}` };
   } catch (e) { return { ok: false, erro: `Rede: ${String(e).slice(0, 160)}` }; }
+}
+
+export function enviarEmail(env: Env, d: DadosEmail & { destinatarios: string[] }): Promise<{ ok: boolean; erro?: string }> {
+  return enviarBrevo(env, d.destinatarios, assuntoEmail(d), htmlEmail(d), textoEmail(d), "O setor não tem usuário ativo com e-mail cadastrado.");
+}
+
+export function enviarEmailRemessa(env: Env, d: DadosRemessa & { destinatarios: string[] }): Promise<{ ok: boolean; erro?: string }> {
+  return enviarBrevo(env, d.destinatarios, assuntoRemessa(d), htmlRemessa(d), textoRemessa(d), "O destinatário não tem e-mail cadastrado.");
 }
 
 export async function tratar(req: Request, env: Env): Promise<Response> {
@@ -85,6 +92,8 @@ export async function tratar(req: Request, env: Env): Promise<Response> {
   for (const j of jobs) {
     let r: { ok: boolean; erro?: string };
     if (j.tipo === "planilha_criar") r = await enviarPlanilha(env, "criar", j.dados);
+    else if (j.tipo === "planilha_lote") r = await enviarPlanilha(env, "criar_lote", j.dados);
+    else if (j.tipo === "email_remessa") r = await enviarEmailRemessa(env, j.dados as unknown as DadosRemessa & { destinatarios: string[] });
     else if (j.tipo === "planilha_excluir") r = await enviarPlanilha(env, "excluir", j.dados);
     else r = await enviarEmail(env, j.dados as unknown as DadosEmail & { destinatarios: string[] });
     await rpc(env, "_sync_marcar", { p_ids: j.ids, p_ok: r.ok, p_erro: r.erro ?? null }, env.service);
