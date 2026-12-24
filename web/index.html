@@ -61,40 +61,30 @@
   <header class="topo">
     <span class="marca" data-ico="livro">Controle de Guias</span>
     <span class="quem" id="quem"></span>
-    <button class="btn mini" id="btn-alertas" aria-label="Alertas"><span data-ico="sino"></span><span class="badge" id="badge-alertas" hidden>0</span></button>
     <button class="btn mini" id="btn-menu" data-ico="usuario">Conta</button>
   </header>
   <nav class="nav" id="nav" aria-label="Seções"></nav>
   <main id="main">
-    <section id="aba-operacao" hidden></section>
-    <section id="aba-painel" hidden></section>
     <section id="aba-enviar" hidden></section>
+    <section id="aba-guias" hidden></section>
     <section id="aba-destinatarios" hidden></section>
-    <section id="aba-fechamento" hidden></section>
-    <section id="aba-alertas" hidden></section>
     <section id="aba-convenios" hidden></section>
     <section id="aba-sync" hidden></section>
     <section id="aba-acessos" hidden></section>
-    <section id="aba-gestao" hidden></section>
+    <p class="msg av" id="sem-acesso" hidden>Seu perfil não tem telas neste sistema. As guias são enviadas pela Central de Guias; procure o proprietário do sistema.</p>
   </main>
 </div>
 
-<!-- confirmação de ação (receber, despachar, sessão, devolver, reportar...) -->
+<!-- confirmação de ação (excluir guia, convênios, destinatários, PIN...) -->
 <dialog id="dlg-acao" aria-labelledby="acao-titulo">
   <form id="form-acao" method="dialog">
     <h2 id="acao-titulo"></h2>
     <div id="acao-resumo" class="msg"></div>
     <div id="acao-campos"></div>
-    <fieldset id="acao-assin" hidden></fieldset>
     <label id="acao-pin-wrap">PIN de <span id="acao-quem"></span><input id="acao-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
     <p class="msg er" id="acao-erro" role="alert" hidden></p>
     <div class="rodape-dlg"><button type="button" class="btn sec" id="acao-cancelar">Cancelar</button><button type="submit" class="btn" id="acao-ok">Confirmar</button></div>
   </form>
-</dialog>
-
-<dialog id="dlg-detalhe" class="largo" aria-labelledby="det-titulo">
-  <div id="det-corpo"></div>
-  <div class="rodape-dlg"><button class="btn sec" id="det-fechar">Fechar</button></div>
 </dialog>
 
 <dialog id="dlg-conta" aria-labelledby="conta-titulo">
@@ -103,30 +93,10 @@
   <div class="rodape-dlg"><button class="btn sec" id="conta-fechar">Fechar</button></div>
 </dialog>
 
-<dialog id="dlg-avisos" aria-labelledby="avisos-titulo">
-  <h2 id="avisos-titulo">Avisos no aparelho</h2>
-  <p id="avisos-estado"></p>
-  <p class="msg er" id="avisos-erro" hidden></p>
-  <div class="rodape-dlg">
-    <button class="btn" id="avisos-ativar" hidden>Ativar avisos</button>
-    <button class="btn sec" id="avisos-desativar" hidden>Desativar</button>
-    <button class="btn sec" id="avisos-fechar">Fechar</button>
-  </div>
-</dialog>
-
-<dialog id="dlg-scan" aria-label="Ler QR Code">
-  <video id="scan-video" playsinline muted></video>
-  <p class="dica" id="scan-msg"></p>
-  <div class="rodape-dlg"><button class="btn sec" id="scan-fechar">Fechar</button></div>
-</dialog>
-
 <script src="config.js"></script>
-<script src="qr.js"></script>
 <script src="xlsx.js"></script>
-<script src="assinatura.js"></script>
-<script src="avisos.js"></script>
 <script src="app.js"></script>
-<script src="painel.js"></script>
+<script src="admin.js"></script>
 <script src="envio.js"></script>
 </body>
 </html>

@@ -3,8 +3,8 @@
 Teste E2E no navegador (Playwright): site real (dist/) + mock_supabase.py + PostgreSQL real.
 Pré-requisitos: dist/ gerado com SUPABASE_URL=http://127.0.0.1:5057 ; banco preparado (preparar_db.sh).
 Uso: python3 run_e2e.py [pasta_de_saida]
-Cobre: destinatários e convênios → remessa (e-mail, planilha, etiquetas) → despacho → recebimento (com assinatura) → sessão (check-in/baixa) → devolução
-→ extravio → fechamento de turno → painéis do gestor, além de erros de console/CSP e PIN errado.
+Cobre: destinatários e convênios → remessa (e-mail, planilha, etiquetas só com "Para") → reimpressão → Guias enviadas (busca/filtros/exclusão)
+→ sincronização → perfis sem acesso → celular, além de erros de console/CSP.
 """
 import os, subprocess, sys, time
 from pathlib import Path
@@ -121,8 +121,9 @@ with sync_playwright() as pw:
     et.locator(".etq").first.wait_for(timeout=10000)
     assert et.locator(".etq").count() == 3 and et.locator(".folha").count() == 1, "as 3 etiquetas devem caber numa única folha"
     tx = et.inner_text("#folhas")
-    for esperado in ("Jurema Brito", "Carolina Silvestre", "Tadeu Silva", "Para: Thalita E2E", "De: Carla Central", "Convênio: SUS", "Convênio: Particular"):
+    for esperado in ("Jurema Brito", "Carolina Silvestre", "Tadeu Silva", "Para: Thalita E2E", "Convênio: SUS", "Convênio: Particular"):
         assert esperado in tx, (esperado, tx)
+    assert "De:" not in tx and "Carla Central" not in tx, "a etiqueta deve mostrar só quem recebe"
     assert et.evaluate("(() => { const g = document.querySelector('.grade'); return g.scrollHeight <= g.clientHeight + 1 && document.querySelector('.folha').scrollHeight <= document.querySelector('.folha').clientHeight + 1; })()"), "etiquetas estouram a folha"
     et.screenshot(path=str(OUT / "01b-etiquetas.png"), full_page=True); et.close()
     page.locator("#en-resultado.ok").wait_for(timeout=10000)
@@ -134,139 +135,58 @@ with sync_playwright() as pw:
     assert log.index('"email_remessa"') < log.index('"planilha_lote"'), "o e-mail deve sair antes da planilha"
     assert psql("select count(*) from sync_fila where status='enviado'") == "4" and psql("select count(*) from sync_fila where status<>'enviado'") == "0"
     assert page.locator("#en-lista tbody tr").count() == 0 and page.locator("#en-enviar").is_disabled(), "lista deve esvaziar após o envio"
-    ok("Enviar: e-mail ao destinatário, planilha em lote, etiquetas numa folha com Para/De, lista esvaziada")
+    ok("Enviar: e-mail ao destinatário, planilha em lote, etiquetas numa folha só com o destinatário, lista esvaziada")
     page.locator("#en-hist details summary").first.click()
     with ctx.expect_page() as pop2:
         page.click("#en-hist [data-reimp]")
     et2 = pop2.value; et2.locator(".etq").first.wait_for(timeout=10000); assert et2.locator(".etq").count() == 3; et2.close()
     ok("reimpressão das etiquetas pelo histórico de remessas")
-    # semeia uma guia de tratamento para os fluxos de custódia (caminho antigo, ainda suportado)
-    page.evaluate("CG.acao('guia_registrar', {p_patient_name: 'Quitéria Xavier Weber', p_convenio_id: 1, p_local: 'CENTRAL', p_guide_type: 'treatment', p_guide_number: 'G-E2E-001', p_valid_until: '2027-06-30', p_total_sessions: 2, p_pin: '1111', p_notas: null})")
-    pasta = psql("select folder_code from guides where guide_number='G-E2E-001'"); assert len(pasta) == 8
-    aba(page, "operacao")
-    # LGPD: só o nome; nada de matrícula/CPF e nenhuma coluna patient_ref no cliente
-    assert "patient_ref" not in page.content() and "patient_mask" not in page.content()
-    ok("LGPD: matrícula completa não aparece na tela")
-
-    # PIN errado não conclui
-    buscar(page, pasta)          # busca pelo código da pasta (QR)
-    page.click("[data-acao=despachar]"); page.select_option("#ac-destino", "QUIMIO"); page.fill("#acao-pin", "9999"); page.click("#acao-ok")
-    page.locator("#acao-erro:not([hidden])").wait_for(); assert page.inner_text("#acao-erro").strip(), "sem mensagem de PIN"
-    ok("PIN errado é recusado com mensagem")
-    page.fill("#acao-pin", "1111"); page.click("#acao-ok"); page.locator("#toast:not([hidden])").wait_for(); page.wait_for_timeout(400)
-    assert psql("select current_status from guides where guide_number='G-E2E-001'") == "em_transito"
-    ok("despacho Central → Quimio (em trânsito, dono segue sendo a Central)")
-    page.screenshot(path=str(OUT / "01-central-despachada.png"))
-    sair(page)
-
-    # ---------- 2. Quimio: recebe com assinatura, check-in e baixa ----------
-    login(page, "quimio")
-    assert page.locator("#op-pendentes .res").count() >= 1, "guia não aparece em 'chegando ao meu setor'"
-    buscar(page, "G-E2E-001"); assert page.locator("[data-acao=receber]").count() == 1 and page.locator("[data-acao=despachar]").count() == 0
-    page.click("[data-acao=receber]"); assinar(page); page.fill("#acao-assin .pin", "3333"); confirmar(page)
-    assert psql("select current_status||'|'||current_holder_name from guides where guide_number='G-E2E-001'").startswith("em_tratamento|Quênia")
-    assert psql("select count(*) from guide_signatures") == "1"
-    ok("recebimento na Quimio com assinatura desenhada (custódia mudou)")
-    page.screenshot(path=str(OUT / "02-quimio-guia.png"))
-    buscar(page, "G-E2E-001"); page.click("[data-acao=sessao]"); confirmar(page, "")  # check-in (PIN opcional)
-    buscar(page, "G-E2E-001"); assert "Dar baixa" in page.inner_text("[data-acao=sessao]")
-    page.click("[data-acao=sessao]"); confirmar(page, "")
-    assert psql("select used_sessions||'/'||total_sessions from guides where guide_number='G-E2E-001'") == "1/2"
-    ok("sessão: check-in + baixa (saldo 1 de 2)")
-    buscar(page, "G-E2E-001"); assert "1 de 2" in page.inner_text(".guia-foco")
-    # reporta pendência
-    page.click("[data-acao=reportar]"); page.select_option("#ac-tipo", "pendencia"); page.fill("#ac-notas", "Carimbo ilegível"); confirmar(page, "")
-    ok("pendência reportada")
-    buscar(page, "G-E2E-001"); page.click("[data-acao=devolver]"); page.fill("#acao-pin", "3333"); confirmar(page)
-    assert psql("select current_status from guides where guide_number='G-E2E-001'") == "em_transito"
-    ok("devolução para a Central (em trânsito)")
-    aba(page, "alertas"); page.wait_for_timeout(500)
-    sair(page)
-
-    # ---------- 3. Central: recebe a devolução, auditoria por guia ----------
-    login(page, "central")
-    buscar(page, "G-E2E-001"); page.click("[data-acao=receber]"); page.fill("#acao-pin", "1111"); confirmar(page)
-    assert psql("select current_status from guides where guide_number='G-E2E-001'") == "na_central"
-    page.click("[data-acao=historico]"); page.locator("#dlg-detalhe .tl li").first.wait_for()
-    n = page.locator("#dlg-detalhe .tl li").count(); assert n >= 7, n
-    assert "íntegra" in page.inner_text("#dlg-detalhe"), "cadeia deveria estar íntegra"
-    page.screenshot(path=str(OUT / "03-linha-do-tempo.png")); page.click("#det-fechar")
-    ok(f"linha do tempo com {n} eventos e cadeia íntegra")
-
-    # ---------- 4. Guias de apoio para os próximos fluxos (caminho de cadastro direto ainda suportado) ----------
-    for nome, tipo, sess, num in [("Ana Alves", "consultation", None, "G-E2E-010"), ("Bruno Barros", "treatment", 4, "G-E2E-011")]:
-        page.evaluate("([n, t, s, g]) => CG.acao('guia_registrar', {p_patient_name: n, p_convenio_id: 1, p_local: 'CENTRAL', p_guide_type: t, p_guide_number: g, p_valid_until: '2027-12-30', p_total_sessions: s, p_pin: '1111', p_notas: null})", [nome, tipo, sess, num])
-    assert psql("select count(*) from guides where guide_number in ('G-E2E-010','G-E2E-011')") == "2"
-    ok("guias de apoio criadas")
-
-    # ---------- 4b. Lote do Google Forms (Edge Function chama a RPC com service_role) ----------
-    psql("select public._forms_ingerir_lote('forms-e2e-0001','Thalita','envio',array['Ana Alves','Bruno Barros','Fulano Sem Guia'])")
-    aba(page, "sync"); page.wait_for_timeout(600); page.click("#aba-sync details.lote summary")
-    t = page.inner_text("#aba-sync"); assert "Thalita" in t and "Ana Alves" in t and "sem guia" in t, t
-    ok("aba Sincronização: lote da Thalita com nomes vinculados às guias")
-    page.screenshot(path=str(OUT / "04-sincronizacao.png"))
-
-    # ---------- 5. Recepção: extravio e fechamento de turno ----------
-    buscar(page, "G-E2E-010"); page.click("[data-acao=despachar]"); page.select_option("#ac-destino", "RECEPCAO"); confirmar(page, "1111")
-    sair(page); login(page, "recepcao")
-    buscar(page, "G-E2E-010"); page.click("[data-acao=receber]"); confirmar(page, "2222")
-    page.click("[data-acao=reportar]"); page.select_option("#ac-tipo", "extravio"); page.fill("#ac-notas", "Não está na pasta"); confirmar(page, "")
-    assert psql("select current_status from guides where guide_number='G-E2E-010'") == "extraviada_suspeita"
-    ok("extravio reportado → extraviada_suspeita")
-    aba(page, "fechamento"); page.locator("#fc-fila table").wait_for()
-    page.select_option("#fc-fila tr[data-gid] [data-res]", "nao_localizada"); page.fill("#fc-pin", "2222"); page.click("#fc-fechar")
-    page.locator("#toast:not([hidden])").wait_for(); page.wait_for_timeout(500)
-    assert psql("select count(*) from turno_fechamentos") == "1"
-    page.screenshot(path=str(OUT / "05-fechamento.png"))
-    ok("fechamento de turno registrado")
-    with page.expect_download() as d:
-        aba(page, "fechamento")
-        if page.locator("#fc-xlsx").count(): page.click("#fc-xlsx")
-        else: page.click("#fc-csv")
-    assert d.value.suggested_filename.endswith((".xlsx", ".csv")); ok("exportação da conciliação baixada (" + d.value.suggested_filename + ")")
-    sair(page)
-
-    # ---------- 6. Gestor: painéis ----------
-    login(page, "gestor")
-    assert page.locator("#nav [data-aba=operacao]").count() == 0
-    aba(page, "painel"); page.locator("#q-corpo tr").first.wait_for()
-    assert page.locator("#qk .kpi").count() == 6
-    assert "EXTRAVIADA" in page.inner_text("#q-corpo")
-    page.screenshot(path=str(OUT / "06-quem-esta-com-o-que.png"))
-    page.select_option("#qf-tipo", "treatment"); page.click("#qf button[type=submit]"); page.wait_for_timeout(600)
-    ok("painel 'Quem está com o quê' com filtros e KPIs")
-    aba(page, "gestao"); page.locator("#gs-corpo table").first.wait_for(); page.wait_for_timeout(500)
-    assert "Carla Central" in page.inner_text("#gs-corpo"), "produtividade por usuário ausente"
-    page.screenshot(path=str(OUT / "07-gestao.png"))
-    aba(page, "fechamento"); page.locator("#fc-aud table").wait_for()
-    assert "Cadeia de auditoria íntegra" in page.inner_text("#fc-aud")
-    ok("gestão (produtividade, custódia, gargalos) e auditoria global íntegra")
-    sair(page)
-
-    # ---------- 6b. Exclusão lógica + sincronização + acessos ----------
-    login(page, "central")
-    page.locator("#nav [data-aba=acessos]").wait_for(); aba(page, "acessos"); page.locator("#aba-acessos table").wait_for()
-    assert "Carla Central" in page.inner_text("#aba-acessos"); ok("aba Acessos visível ao proprietário")
-    aba(page, "enviar"); open("/tmp/e2e_sync.log", "w").close(); page.wait_for_timeout(500)
-    page.locator("#en-hist details summary").first.click()
-    assert "Tadeu Silva" in page.inner_text("#en-hist")
-    page.locator("#en-hist tr:has-text('Tadeu Silva') [data-ex]").click()
-    page.locator("#dlg-acao").wait_for(state="visible"); page.fill("#ac-confirma", "excluir"); confirmar(page, "1111")
-    page.wait_for_timeout(800)
+    # ---------- 2. Guias enviadas: busca, filtros, exportação e exclusão ----------
+    aba(page, "guias"); page.locator("#gv-corpo tr").first.wait_for()
+    assert page.locator("#gv-corpo tr").count() == 3 and "3 guia(s)" in page.inner_text("#gv-total")
+    page.fill("#gv-q", "carol"); page.click("#gv-form button[type=submit]"); page.wait_for_timeout(500)
+    assert page.locator("#gv-corpo tr").count() == 1 and "Carolina Silvestre" in page.inner_text("#gv-corpo") and "Thalita E2E" in page.inner_text("#gv-corpo")
+    page.click("#gv-limpar"); page.wait_for_timeout(500); page.select_option("#gv-conv", label="Particular"); page.click("#gv-form button[type=submit]"); page.wait_for_timeout(500)
+    assert page.locator("#gv-corpo tr").count() == 2 and "Jurema" not in page.inner_text("#gv-corpo")
+    page.screenshot(path=str(OUT / "02-guias-enviadas.png")); ok("Guias enviadas: busca por nome e filtro por convênio")
+    page.click("#gv-limpar"); page.wait_for_timeout(500)
+    page.locator("#gv-corpo tr:has-text('Tadeu Silva') [data-ex]").click()
+    page.fill("#ac-confirma", "talvez"); page.fill("#acao-pin", "1111"); page.click("#acao-ok")
+    page.locator("#acao-erro:not([hidden])").wait_for(); assert "EXCLUIR" in page.inner_text("#acao-erro")
+    page.fill("#ac-confirma", "EXCLUIR"); page.fill("#acao-pin", "9999"); page.click("#acao-ok")
+    page.locator("#acao-erro:not([hidden])").wait_for(); ok("exclusão exige a palavra EXCLUIR e o PIN correto")
+    page.fill("#acao-pin", "1111"); page.click("#acao-ok"); page.locator("#toast:not([hidden])").wait_for(); page.wait_for_timeout(900)
     assert psql("select count(*) from guides where patient_search like '%tadeu%'") == "0", "nome deveria ter sido apagado"
-    assert psql("select count(*) from guides where excluida_em is not null") == "1"
-    assert "planilha_excluir" in open("/tmp/e2e_sync.log").read()
-    page.wait_for_timeout(300); assert "Tadeu Silva" not in page.inner_text("#aba-enviar") and psql("select count(*) from sync_fila where status in ('pendente','erro','enviando')") == "0"
-    aba(page, "sync"); page.wait_for_timeout(600); assert "Tudo sincronizado" in page.inner_text("#aba-sync")
-    page.screenshot(path=str(OUT / "06b-sincronizacao.png")); ok("exclusão lógica: nome apagado, planilha notificada, tela sem a guia")
-    sair(page)
-    login(page, "gestor"); assert page.locator("#nav [data-aba=acessos]").count() == 0; ok("Acessos oculto para quem não é o proprietário"); sair(page)
+    assert psql("select count(*) from guides where excluida_em is not null") == "1" and "planilha_excluir" in open("/tmp/e2e_sync.log").read()
+    assert page.locator("#gv-corpo tr").count() == 2 and "Tadeu" not in page.inner_text("#aba-guias")
+    ok("exclusão lógica: nome apagado, planilha notificada, tela sem a guia")
 
-    # ---------- 7. Tema escuro / celular ----------
-    login(page, "recepcao"); page.set_viewport_size({"width": 390, "height": 800})
-    page.click("#btn-menu"); page.click("#dlg-conta [data-tema-btn]"); page.click("#dlg-conta [data-tema-btn]"); page.click("#conta-fechar"); aba(page, "operacao")
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "rolagem horizontal no celular"
-    page.screenshot(path=str(OUT / "08-celular-escuro.png")); ok("layout de celular sem rolagem horizontal")
+    # ---------- 3. Sincronização e acessos (a Central é a proprietária) ----------
+    aba(page, "sync"); page.wait_for_timeout(600)
+    assert "Tudo sincronizado" in page.inner_text("#aba-sync") and "Google Forms" not in page.inner_text("#aba-sync")
+    page.screenshot(path=str(OUT / "03-sincronizacao.png")); ok("Sincronização em dia, sem resquícios do Forms")
+    page.wait_for_selector("#nav [data-aba=acessos]"); aba(page, "acessos"); page.wait_for_timeout(500)
+    assert "Carla Central" in page.inner_text("#aba-acessos") and "Recepção" not in page.locator("#ac-novo").inner_text()
+    page.click("#ac-novo"); assert page.locator("#ac-papel option").count() == 3; page.click("#acao-cancelar"); ok("Acessos visível ao proprietário (3 papéis oferecidos)")
+    nomes = [page.locator("#nav button").nth(i).inner_text().strip() for i in range(page.locator("#nav button").count())]
+    assert nomes == ["Enviar guias", "Guias enviadas", "Destinatários", "Convênios", "Sincronização", "Acessos"], nomes
+    ok("menu enxuto: " + ", ".join(nomes))
+    sair(page)
+
+    # ---------- 4. Outros perfis ----------
+    login(page, "gestor"); assert page.locator("#nav [data-aba=acessos]").count() == 0 and page.locator("#nav [data-aba=enviar]").count() == 0
+    assert page.locator("#aba-guias").is_visible() and "Carolina Silvestre" in page.inner_text("#aba-guias"); ok("Gestor consulta as guias enviadas, sem Enviar nem Acessos"); sair(page)
+    login(page, "recepcao"); page.wait_for_timeout(500)
+    assert page.locator("#nav button").count() == 0 or page.locator("#sem-acesso").is_visible(); ok("Recepção não vê telas de envio (mensagem de perfil sem acesso)")
+
+    # ---------- 5. Tema escuro / celular ----------
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.click("#btn-menu"); page.click("#dlg-conta [data-tema-btn]"); page.click("#dlg-conta [data-tema-btn]"); page.click("#conta-fechar"); sair(page)
+    login(page, "central"); page.wait_for_timeout(500)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "rolagem horizontal no celular (Enviar)"
+    aba(page, "guias"); page.wait_for_timeout(500)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "rolagem horizontal no celular (Guias enviadas)"
+    page.screenshot(path=str(OUT / "05-celular.png")); ok("layout de celular sem rolagem horizontal")
     nav.close()
 
 srv.terminate()

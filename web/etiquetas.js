@@ -20,7 +20,6 @@
   function folha(d, itens, n, total) {
     const f = el('section', 'folha'), cab = el('div', 'cab'), esq = el('div'), dir = el('div');
     const para = el('b', null, `Para: ${d.destinatario}`); esq.appendChild(para);
-    esq.appendChild(document.createTextNode(`   ·   De: ${d.enviado_por}`));
     dir.textContent = `${d.quando}  ·  ${d.itens.length} guia(s)${total > 1 ? `  ·  folha ${n}/${total}` : ''}`;
     cab.append(esq, dir); f.appendChild(cab);
     const L = layout(itens.length), g = el('div', 'grade');
@@ -30,7 +29,7 @@
     itens.forEach((i) => {
       const e = el('div', 'etq');
       e.append(el('div', 'nome', i.paciente), el('div', 'conv', `Convênio: ${i.convenio}`));
-      const rod = el('div', 'rod'); rod.append(el('span', null, `Para: ${d.destinatario}`), el('span', null, `De: ${d.enviado_por}`), el('span', 'num', i.numero || ''));
+      const rod = el('div', 'rod'); rod.append(el('span', null, `Para: ${d.destinatario}`), el('span', 'num', i.numero || ''));
       e.appendChild(rod); g.appendChild(e);
     });
     f.appendChild(g); return f;

@@ -1,7 +1,7 @@
 /* Controle de Guias — "Enviar guias" (remessa), Destinatários e abertura das etiquetas. Usa o núcleo exposto em window.CG (app.js). */
 (() => {
   'use strict';
-  const { $, esc, rpc, acao, toast, fmtDH, pill, abrirAcao, estado: E, registrarAba } = window.CG;
+  const { $, esc, rpc, acao, toast, fmtDH, pill, abrirAcao, registrarAba } = window.CG;
 
   /* ================= etiquetas: abre etiquetas.html e entrega os dados por postMessage (sem guardar nada no navegador) ================= */
   function janelaEtiquetas() {
@@ -16,7 +16,7 @@
       fechar() { try { w.close(); } catch (e) { /* já fechada */ } window.removeEventListener('message', ouvir); },
     };
   }
-  const dadosEtiqueta = (destinatario, enviadoPor, quando, itens) => ({ destinatario, enviado_por: enviadoPor, quando: fmtDH(quando),
+  const dadosEtiqueta = (destinatario, quando, itens) => ({ destinatario, quando: fmtDH(quando),
     itens: itens.map((i) => ({ paciente: i.paciente, convenio: i.convenio, numero: i.numero })) });
 
   /* ================= ABA Enviar guias ================= */
@@ -85,7 +85,7 @@
       if (!jan) toast('O navegador bloqueou a janela das etiquetas. Permita pop-ups deste site ou use "Reimprimir etiquetas" abaixo.', true);
       try {
         const r = await acao('remessa_enviar', { p_destinatario_id: d.id, p_itens: itens.map((i) => ({ nome: i.nome, convenio_id: i.convenio_id })), p_pin: null });
-        if (jan) jan.enviar(dadosEtiqueta(r.remessa.destinatario, r.remessa.enviado_por, r.remessa.enviado_em, r.itens));
+        if (jan) jan.enviar(dadosEtiqueta(r.remessa.destinatario, r.remessa.enviado_em, r.itens));
         const n = r.itens.length; itens = []; renderLista(); atualizar();
         res.className = 'msg av'; res.textContent = `${n} guia(s) registrada(s) para ${d.nome}. ${jan ? 'Etiquetas abertas para impressão. ' : ''}Enviando e-mail e planilha…`; res.hidden = false;
         histCarregar();
@@ -112,11 +112,11 @@
       if (re) {
         const r = hist.find((x) => x.id === Number(re.dataset.reimp)); if (!r || !r.itens.length) return;
         const jan = janelaEtiquetas(); if (!jan) { toast('O navegador bloqueou a janela. Permita pop-ups deste site.', true); return; }
-        jan.enviar(dadosEtiqueta(r.destinatario, r.enviado_por, r.enviado_em, r.itens));
+        jan.enviar(dadosEtiqueta(r.destinatario, r.enviado_em, r.itens));
       }
       if (ex) {
         const r = hist.find((x) => x.id === Number(ex.dataset.rem)), i = r && r.itens.find((x) => x.guide_id === Number(ex.dataset.ex));
-        if (i) window.CG.excluirGuia({ id: i.guide_id, guide_number: i.numero, patient_name: i.paciente, guide_type: 'consultation', convenio_nome: i.convenio, sector_name: 'Central de Guias', current_holder_name: r.destinatario });
+        if (i) window.CG.excluirGuia({ guide_id: i.guide_id, numero: i.numero, paciente: i.paciente, convenio: i.convenio }, histCarregar);
       }
     }
 
@@ -172,6 +172,40 @@
     return { carregar };
   })();
 
+  /* ================= ABA Guias enviadas (busca por nome, convênio e destinatário) ================= */
+  const guias = (() => {
+    const raiz = () => $('#aba-guias');
+    let dados = null;
+    async function montar() {
+      const [convs, dests] = await Promise.all([window.CG.convenios(true), rpc('destinatarios_listar', { p_somente_ativos: false })]);
+      raiz().innerHTML = `<div class="card"><h2 data-ico="busca">Guias enviadas</h2>
+        <form id="gv-form" class="linha" autocomplete="off">
+          <label>Paciente<input id="gv-q" type="search" placeholder="parte do nome" maxlength="120"></label>
+          <label>Convênio<select id="gv-conv"><option value="">Todos</option>${convs.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
+          <label>Destinatário<select id="gv-dest"><option value="">Todos</option>${dests.map((d) => `<option value="${d.id}">${esc(d.nome)}</option>`).join('')}</select></label>
+          <button class="btn fixo" type="submit" data-ico="busca">Buscar</button><button class="btn sec fixo" type="button" id="gv-limpar">Limpar</button></form></div>
+        <div class="card"><div class="linha"><b id="gv-total" class="fixo"></b><button class="btn sec mini fixo" id="gv-xlsx" data-ico="planilha">Exportar XLSX</button><button class="btn sec mini fixo" id="gv-csv" data-ico="baixar">CSV</button></div>
+        <div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Convênio</th><th>Destinatário</th><th>Enviada em</th><th>Enviada por</th><th>Guia</th><th></th></tr></thead><tbody id="gv-corpo"></tbody></table></div></div>`;
+      $('#gv-form').addEventListener('submit', (ev) => { ev.preventDefault(); buscar(); });
+      $('#gv-limpar').onclick = () => { $('#gv-form').reset(); buscar(); };
+      const exp = (f) => { if (dados) window.CG.baixarTabela('guias-enviadas', ['Paciente', 'Convênio', 'Destinatário', 'Enviada em', 'Enviada por', 'Guia'], dados.itens.map((g) => [g.paciente, g.convenio, g.destinatario || '', fmtDH(g.enviado_em), g.enviado_por || '', g.numero]), f); };
+      $('#gv-xlsx').onclick = () => exp('xlsx'); $('#gv-csv').onclick = () => exp('csv');
+      $('#gv-corpo').onclick = (ev) => { const b = ev.target.closest('[data-ex]'); if (!b) return; const g = dados.itens.find((x) => x.id === Number(b.dataset.ex)); if (g) window.CG.excluirGuia({ guide_id: g.id, numero: g.numero, paciente: g.paciente, convenio: g.convenio }, buscar); };
+    }
+    async function buscar() {
+      try {
+        dados = await rpc('guias_enviadas', { p_filtros: { q: $('#gv-q').value.trim(), convenio_id: $('#gv-conv').value, destinatario_id: $('#gv-dest').value } });
+        $('#gv-total').textContent = `${dados.total} guia(s)${dados.total > dados.itens.length ? ` (mostrando ${dados.itens.length})` : ''}`;
+        $('#gv-corpo').innerHTML = dados.itens.length ? dados.itens.map((g) => `<tr><td><b>${esc(g.paciente)}</b></td><td>${esc(g.convenio)}</td><td>${esc(g.destinatario || '—')}</td><td>${fmtDH(g.enviado_em)}</td><td>${esc(g.enviado_por || '—')}</td><td>${esc(g.numero)}</td>
+          <td><button class="btn mini sec perigo-txt" type="button" data-ex="${g.id}" data-ico="lixeira" aria-label="Excluir guia ${esc(g.numero)}">Excluir</button></td></tr>`).join('')
+          : '<tr><td colspan="7" class="vazio">Nenhuma guia com esses filtros.</td></tr>';
+        if (window.aplicarIcones) window.aplicarIcones($('#gv-corpo'));
+      } catch (e) { toast(e.message, true); }
+    }
+    return { async carregar() { try { if (!$('#gv-form')) await montar(); await buscar(); } catch (e) { toast(e.message, true); } } };
+  })();
+
   registrarAba('enviar', 'Enviar guias', 'encaminhar', ['central_guias'], envio);
+  registrarAba('guias', 'Guias enviadas', 'camadas', ['central_guias', 'gestor', 'admin'], guias);
   registrarAba('destinatarios', 'Destinatários', 'pessoas', ['central_guias', 'gestor', 'admin'], destinatarios);
 })();

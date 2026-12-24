@@ -41,7 +41,7 @@ jobs:
           privado="$(gh api "repos/${{ github.repository }}" --jq .private 2>/dev/null || echo true)"
           echo "PRIVADO=$privado" >> "$GITHUB_ENV"
           [ "$privado" = "true" ] && exit 0
-          for f in backup.yml notificacoes.yml; do gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$f/enable" >/dev/null 2>&1 && echo "ok: $f" || true; done
+          for f in backup.yml; do gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$f/enable" >/dev/null 2>&1 && echo "ok: $f" || true; done
 
       - name: Conferir configuração
         id: cfg
