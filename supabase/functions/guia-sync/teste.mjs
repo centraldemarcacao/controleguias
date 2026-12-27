@@ -6,7 +6,7 @@ const env = { url: "http://db", anon: "anon", service: "svc", appsUrl: "http://a
 const chamadas = [];
 const rotas = { sync_autorizado: true, _sync_reservar: [
   { ids: [1], tipo: "planilha_criar", dados: { sync_id: "x", paciente: "Ana <b>" } },
-  { ids: [5], tipo: "email_remessa", dados: { destinatario: "Thalita", destinatarios: ["t@x.com"], enviado_por: "Rauan", itens: [{ paciente: "Jurema <i>", convenio: "SUS" }, { paciente: "Tadeu", convenio: "Particular" }], url: null, gerado_em: "23/12/2026 02:00" } },
+  { ids: [5], tipo: "email_remessa", dados: { destinatario: "Thalita", destinatarios: ["t@x.com"], enviado_por: "Rauan", itens: [{ paciente: "Jurema <i>", convenio: "SUS" }, { paciente: "Tadeu", convenio: "Particular" }], url: null, url_planilha: "https://docs.google.com/spreadsheets/d/abc/edit", gerado_em: "23/12/2026 02:00" } },
   { ids: [6, 7], tipo: "planilha_lote", dados: { linhas: [{ sync_id: "a", paciente: "Jurema" }, { sync_id: "b", paciente: "Tadeu" }] } },
   { ids: [2], tipo: "planilha_excluir", dados: { sync_id: "y" } }], _sync_marcar: null };
 globalThis.fetch = async (u, o) => {
@@ -37,6 +37,13 @@ const brev = JSON.parse(chamadas.find((c) => c.u.includes("brevo") && c.o.body.i
 assert.deepEqual(brev.to, [{ email: "t@x.com" }]); assert.equal(brev.subject, "2 guias enviadas para Thalita");
 assert.ok(brev.htmlContent.includes("Rauan") && brev.htmlContent.includes("Jurema &lt;i&gt;") && !brev.htmlContent.includes("<i>"));
 assert.ok(brev.textContent.includes("1. Jurema <i> - SUS") && brev.textContent.includes("2. Tadeu - Particular"));
+// link da planilha: botão no HTML e linha no texto; endereço que não é https não vira link
+assert.ok(brev.htmlContent.includes('href="https://docs.google.com/spreadsheets/d/abc/edit"') && brev.htmlContent.includes("Abrir planilha"));
+assert.ok(brev.textContent.includes("Planilha: https://docs.google.com/spreadsheets/d/abc/edit"));
+const semLink = { destinatario: "T", enviado_por: "R", itens: [{ paciente: "A", convenio: "SUS" }], url: null, gerado_em: "x" };
+assert.ok(!htmlRemessa(semLink).includes("Abrir planilha"));
+assert.ok(!htmlRemessa({ ...semLink, url_planilha: 'javascript:alert(1)' }).includes("Abrir planilha"));
+assert.ok(!htmlRemessa({ ...semLink, url_planilha: 'http://x.com/' }).includes("Abrir planilha"));
 // perfil sem permissão
 rotas.sync_autorizado = false; r = await tratar(req({}), env); assert.equal(r.status, 403); rotas.sync_autorizado = true;
 // convite

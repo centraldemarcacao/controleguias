@@ -129,3 +129,30 @@ details.mais{border:1px dashed var(--bd);border-radius:10px;padding:.5rem .8rem;
 details.lote{border:1px solid var(--bd);border-radius:10px;padding:.5rem .8rem;margin:.5rem 0}details.lote summary{cursor:pointer}
 .acoes-linha{white-space:nowrap}.acoes-linha .btn{margin-right:.3rem}
 @media (max-width:640px){.nav button{padding:.45rem .7rem;font-size:.9rem}.card{padding:.85rem}.kpis{grid-template-columns:repeat(2,1fr)}}
+
+/* ===== alinhamento padronizado (v12): mesma altura para campos e botões, tudo centralizado na vertical ===== */
+:root{--h-ctl:2.65rem;--h-mini:2.1rem}
+input:not([type=checkbox]):not([type=radio]),select{min-height:var(--h-ctl);box-sizing:border-box}
+.btn{min-height:var(--h-ctl);box-sizing:border-box;line-height:1.2;text-decoration:none;white-space:nowrap}
+.btn.mini{min-height:var(--h-mini);padding:.25rem .7rem}
+a.btn:hover{text-decoration:none}
+.btn .ico{vertical-align:middle}
+/* linhas de filtros/ações: o rótulo não empurra os campos para cima; botões ficam na linha dos campos */
+.linha{align-items:flex-end}
+.linha>label{margin-bottom:0}
+.linha>.btn{margin-bottom:0}
+.linha:has(> b.fixo),.linha:has(> h2),.linha:has(> .btn:only-child),.linha:has(> .btn:first-child:nth-last-child(2)){align-items:center}
+/* quando a linha só tem botões (Enviar / Limpar lista, Exportar...), afasta do conteúdo acima */
+.card>div.linha:last-child{margin-top:.9rem}
+/* títulos com ícone: ícone e texto na mesma linha de base, com respiro */
+h2,h3{display:flex;align-items:center;gap:.5rem;margin-top:0}
+h2 .ico,h3 .ico{width:1.2em;height:1.2em;vertical-align:baseline;margin:0}
+.linha>h2{margin-bottom:0;flex:1 1 auto}
+/* tabelas: conteúdo e botões das células centralizados na vertical */
+th,td{vertical-align:middle}
+td .btn{margin:0}
+td.acoes-linha{white-space:nowrap}
+/* abas: o negrito da aba ativa não pode mudar a largura das demais */
+.nav button,.nav button[aria-current="page"]{font-weight:600}
+.nav button{display:inline-flex;align-items:center;gap:.4rem;min-height:2.4rem}
+.linha:has(> b.fixo),.linha:has(> h2){margin-bottom:.7rem}

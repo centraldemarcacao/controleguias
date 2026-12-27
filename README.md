@@ -25,7 +25,7 @@ Site estático (GitHub Pages) + Supabase (Postgres, RPCs, Edge Function) + Googl
 ## Implantação
 Siga **`integracoes/planilha/GUIA_PASSO_A_PASSO.md`** (Apps Script, Brevo, segredos no Supabase, primeiro acesso).
 Banco: aplicar `supabase/instalacao_completa.sql` inteiro (idempotente, não apaga dados) e conferir
-`select public.versao_schema();` = `select public._versao_esperada();` (**11**). Verificação: `supabase/verificar_instalacao.sql` (tudo `ok`).
+`select public.versao_schema();` = `select public._versao_esperada();` (**12**). Verificação: `supabase/verificar_instalacao.sql` (tudo `ok`).
 
 > A migração `11_enxugar.sql` remove do banco a custódia entre setores, alertas, conciliação, painéis, avisos push, Google Forms e a importação CSV.
 > Os arquivos 02–10 continuam na cadeia só como histórico (a 11 desfaz o que não é mais usado); guias, movimentações e auditoria são preservadas.

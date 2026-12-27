@@ -9,7 +9,13 @@ const F = "font-family:Segoe UI,Helvetica,Arial,sans-serif;";
 
 // ---------- E-mail da REMESSA (fluxo simples): "Guias enviadas a <destinatário>" ----------
 export type ItemRemessa = { paciente: string | null; convenio: string };
-export type DadosRemessa = { destinatario: string; enviado_por: string; itens: ItemRemessa[]; url: string | null; gerado_em: string };
+export type DadosRemessa = { destinatario: string; enviado_por: string; itens: ItemRemessa[]; url: string | null; url_planilha?: string | null; gerado_em: string };
+
+// Só aceita endereço https (o valor vem do banco; nunca montar link com outro esquema).
+export function linkPlanilha(d: DadosRemessa): string | null {
+  const u = (d.url_planilha ?? "").trim();
+  return /^https:\/\/[^\s"'<>]+$/.test(u) ? u : null;
+}
 
 export function assuntoRemessa(d: DadosRemessa): string {
   return d.itens.length === 1 ? `Guia enviada para ${d.destinatario}` : `${d.itens.length} guias enviadas para ${d.destinatario}`;
@@ -21,6 +27,7 @@ export function textoRemessa(d: DadosRemessa): string {
     `Olá, ${d.destinatario}.`, "",
     `${d.enviado_por} enviou ${d.itens.length === 1 ? "a guia" : `${d.itens.length} guias`} dos pacientes abaixo:`, "",
     ...linhas, "",
+    ...(linkPlanilha(d) ? [`Planilha: ${linkPlanilha(d)}`, ""] : []),
     `Enviado em ${d.gerado_em}.`, "Mensagem automática; não responda a este e-mail.",
   ].join("\n");
 }
@@ -42,7 +49,16 @@ export function htmlRemessa(d: DadosRemessa): string {
     + `<p style="margin:0 0 18px;"><b>${esc(d.enviado_por)}</b> enviou ${d.itens.length === 1 ? "a guia do paciente abaixo" : `<b>${d.itens.length}</b> guias dos pacientes abaixo`}. Confira ao receber.</p>`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #d3dce5;border-radius:8px;border-collapse:separate;"><tr>${th("#")}${th("Paciente")}${th("Convênio")}</tr>${linhas}</table>`
     + `</td></tr>`
+    + botaoPlanilha(d)
     + `<tr><td style="padding:10px 36px 26px;${F}font-size:12.5px;line-height:1.55;color:#5c6b79;">Enviado em ${esc(d.gerado_em)} por ${esc(d.enviado_por)}. Mensagem automática; não responda a este e-mail. Os dados são de uso exclusivo do atendimento (LGPD).</td></tr>`
     + `<tr><td bgcolor="#f4f7fa" style="padding:16px 36px;background:#f4f7fa;border-top:1px solid #e1e8ef;${F}font-size:11.5px;line-height:1.5;color:#7a8896;text-align:center;">Controle de Guias</td></tr>`
     + `</table></td></tr></table></body></html>`;
+}
+
+function botaoPlanilha(d: DadosRemessa): string {
+  const u = linkPlanilha(d);
+  if (!u) return "";
+  return `<tr><td style="padding:18px 36px 4px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>`
+    + `<td bgcolor="#0d3b66" style="background:#0d3b66;border-radius:8px;"><a href="${esc(u)}" target="_blank" style="display:inline-block;padding:11px 22px;${F}font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;">Abrir planilha</a></td>`
+    + `</tr></table></td></tr>`;
 }

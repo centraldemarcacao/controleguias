@@ -177,14 +177,15 @@
     const raiz = () => $('#aba-guias');
     let dados = null;
     async function montar() {
-      const [convs, dests] = await Promise.all([window.CG.convenios(true), rpc('destinatarios_listar', { p_somente_ativos: false })]);
+      const [convs, dests, linkPl] = await Promise.all([window.CG.convenios(true), rpc('destinatarios_listar', { p_somente_ativos: false }), rpc('planilha_link').catch(() => null)]);
+      const abrirPl = typeof linkPl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(linkPl) ? `<a class="btn sec mini fixo" id="gv-planilha" href="${esc(linkPl)}" target="_blank" rel="noopener noreferrer" data-ico="planilha">Abrir planilha</a>` : '';
       raiz().innerHTML = `<div class="card"><h2 data-ico="busca">Guias enviadas</h2>
         <form id="gv-form" class="linha" autocomplete="off">
           <label>Paciente<input id="gv-q" type="search" placeholder="parte do nome" maxlength="120"></label>
           <label>Convênio<select id="gv-conv"><option value="">Todos</option>${convs.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
           <label>Destinatário<select id="gv-dest"><option value="">Todos</option>${dests.map((d) => `<option value="${d.id}">${esc(d.nome)}</option>`).join('')}</select></label>
           <button class="btn fixo" type="submit" data-ico="busca">Buscar</button><button class="btn sec fixo" type="button" id="gv-limpar">Limpar</button></form></div>
-        <div class="card"><div class="linha"><b id="gv-total" class="fixo"></b><button class="btn sec mini fixo" id="gv-xlsx" data-ico="planilha">Exportar XLSX</button><button class="btn sec mini fixo" id="gv-csv" data-ico="baixar">CSV</button></div>
+        <div class="card"><div class="linha"><b id="gv-total" class="fixo"></b>${abrirPl}<button class="btn sec mini fixo" id="gv-xlsx" data-ico="planilha">Exportar XLSX</button><button class="btn sec mini fixo" id="gv-csv" data-ico="baixar">CSV</button></div>
         <div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Convênio</th><th>Destinatário</th><th>Enviada em</th><th>Enviada por</th><th>Guia</th><th></th></tr></thead><tbody id="gv-corpo"></tbody></table></div></div>`;
       $('#gv-form').addEventListener('submit', (ev) => { ev.preventDefault(); buscar(); });
       $('#gv-limpar').onclick = () => { $('#gv-form').reset(); buscar(); };

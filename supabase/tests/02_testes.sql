@@ -117,6 +117,9 @@ begin
     perform t.afirma('e-mail vai ao destinatário, com nomes e convênios',
       v_res::text like '%"email_remessa"%' and v_res::text like '%thalita@exemplo.org%' and v_res::text like '%Jurema Brito%' and v_res::text like '%Carolina Silvestre%'
       and v_res::text like '%Tadeu Silva%' and v_res::text like '%Unimed Nacional%' and v_res::text like '%"enviado_por"%', left(v_res::text, 500));
+    perform t.afirma('e-mail da remessa leva o link da planilha', v_res::text like '%"url_planilha": "https://docs.google.com/spreadsheets/%');
+    perform t.afirma('planilha_link devolve o endereço https', t.e('central@x', 'public.planilha_link()') like 'https://docs.google.com/spreadsheets/%');
+    perform t.afirma('recepção não lê o link da planilha', t.e('recep@x', 'public.planilha_link()') like 'ERRO:%Seu perfil%');
     perform t.afirma('e-mail é o primeiro job (envio rápido)', (v_res::jsonb -> 0 ->> 'tipo') = 'email_remessa');
     perform t.afirma('planilha em um único lote com destinatário e remetente',
       v_res::text like '%"planilha_lote"%' and (select count(*) from jsonb_array_elements(v_res::jsonb) x where x ->> 'tipo' = 'planilha_lote') = 1
@@ -225,6 +228,6 @@ begin
     perform t.afirma('anon não executa RPCs', t.como('anon', 'select public.sync_status()') like 'ERRO:%permission denied%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 11);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 12);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;
