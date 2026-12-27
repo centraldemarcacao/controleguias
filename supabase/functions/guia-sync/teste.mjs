@@ -1,10 +1,10 @@
 // node --experimental-strip-types supabase/functions/guia-sync/teste.mjs
 import assert from "node:assert/strict";
 import { tratar, enviarPlanilha, enviarEmailRemessa, hmacHex } from "./index.ts";
-import { htmlRemessa, textoRemessa, assuntoRemessa } from "./email.ts";
+import { htmlRemessa, textoRemessa, assuntoRemessa, htmlConvite, textoConvite, assuntoConvite } from "./email.ts";
 const env = { url: "http://db", anon: "anon", service: "svc", appsUrl: "http://apps", sheetsSecret: "s".repeat(32), brevo: "k", from: "a@b.com" };
 const chamadas = [];
-const rotas = { sync_autorizado: true, _sync_reservar: [
+const rotas = { sync_autorizado: true, acesso_convite_info: { convidado_por: "Rauan", url_sistema: "https://x.github.io/app/" }, _sync_reservar: [
   { ids: [1], tipo: "planilha_criar", dados: { sync_id: "x", paciente: "Ana <b>" } },
   { ids: [5], tipo: "email_remessa", dados: { destinatario: "Thalita", destinatarios: ["t@x.com"], enviado_por: "Rauan", itens: [{ paciente: "Jurema <i>", convenio: "SUS" }, { paciente: "Tadeu", convenio: "Particular" }], url: null, url_planilha: "https://docs.google.com/spreadsheets/d/abc/edit", gerado_em: "23/12/2026 02:00" } },
   { ids: [6, 7], tipo: "planilha_lote", dados: { linhas: [{ sync_id: "a", paciente: "Jurema" }, { sync_id: "b", paciente: "Tadeu" }] } },
@@ -14,7 +14,11 @@ globalThis.fetch = async (u, o) => {
   const m = String(u).match(/rpc\/(\w+)/); if (m) return new Response(JSON.stringify(rotas[m[1]]), { status: 200 });
   if (String(u) === "http://apps") return new Response(JSON.stringify({ ok: true }), { status: 200 });
   if (String(u).includes("brevo")) return new Response("{}", { status: 201 });
-  if (String(u).includes("/auth/v1/invite")) return new Response("{}", { status: 200 });
+  if (String(u).includes("/auth/v1/admin/generate_link")) {
+    const t = JSON.parse(o.body).type;
+    if (globalThis.__falharInvite && t === "invite") return new Response('{"msg":"already registered"}', { status: 422 });
+    return new Response(JSON.stringify({ hashed_token: "tok123", verification_type: t }), { status: 200 });
+  }
   return new Response("?", { status: 404 });
 };
 const req = (b, h = { authorization: "Bearer jwt" }) => new Request("http://f", { method: "POST", headers: h, body: JSON.stringify(b) });
@@ -46,9 +50,25 @@ assert.ok(!htmlRemessa({ ...semLink, url_planilha: 'javascript:alert(1)' }).incl
 assert.ok(!htmlRemessa({ ...semLink, url_planilha: 'http://x.com/' }).includes("Abrir planilha"));
 // perfil sem permissão
 rotas.sync_autorizado = false; r = await tratar(req({}), env); assert.equal(r.status, 403); rotas.sync_autorizado = true;
-// convite
-rotas.acessos_autorizado = true; r = await tratar(req({ acao: "convidar", email: "novo@x.com" }), env); assert.equal(r.status, 200);
+// convite: o Supabase só gera o código; o e-mail sai pelo Brevo no padrão do sistema (nada de e-mail padrão do Supabase)
+rotas.acessos_autorizado = true;
+let n0 = chamadas.length;
+r = await tratar(req({ acao: "convidar", email: "novo@x.com", nome: "Maria <b>", papel: "central_guias" }), env); j = await r.json(); assert.equal(r.status, 200); assert.equal(j.tipo, "invite");
+assert.ok(!chamadas.slice(n0).some((c) => c.u.includes("/auth/v1/invite")), "não pode usar o e-mail padrão do Supabase");
+let cv = JSON.parse(chamadas.slice(n0).find((c) => c.u.includes("brevo")).o.body);
+assert.deepEqual(cv.to, [{ email: "novo@x.com" }]); assert.equal(cv.subject, "Seu acesso ao Controle de Guias");
+assert.ok(cv.htmlContent.includes("https://x.github.io/app/#acesso=tok123&amp;tipo=invite") && cv.htmlContent.includes("Definir minha senha") && cv.htmlContent.includes("Central de Guias (envia guias)") && cv.htmlContent.includes("Maria &lt;b&gt;") && !cv.htmlContent.includes("Maria <b>"));
+assert.ok(cv.textContent.includes("https://x.github.io/app/#acesso=tok123&tipo=invite") && cv.textContent.includes("PIN inicial") && !/senha[^\n]*:\s*\S+@/.test(cv.textContent));
+// e-mail já cadastrado: cai para a redefinição de senha
+globalThis.__falharInvite = true; n0 = chamadas.length;
+r = await tratar(req({ acao: "convidar", email: "velho@x.com", nome: "João", papel: "gestor" }), env); j = await r.json(); assert.equal(j.tipo, "recovery");
+cv = JSON.parse(chamadas.slice(n0).find((c) => c.u.includes("brevo")).o.body);
+assert.equal(cv.subject, "Redefinição de senha - Controle de Guias"); assert.ok(cv.htmlContent.includes("tipo=recovery") && !cv.htmlContent.includes("PIN inicial"));
+globalThis.__falharInvite = false;
 r = await tratar(req({ acao: "convidar", email: "ruim" }), env); assert.equal(r.status, 422);
+rotas.acessos_autorizado = false; r = await tratar(req({ acao: "convidar", email: "novo@x.com" }), env); assert.equal(r.status, 403); rotas.acessos_autorizado = true;
+rotas.acesso_convite_info = { convidado_por: "Rauan", url_sistema: null }; r = await tratar(req({ acao: "convidar", email: "novo@x.com" }), env); assert.equal(r.status, 422);
+rotas.acesso_convite_info = { convidado_por: "Rauan", url_sistema: "https://x.github.io/app/" };
 // falhas de configuração viram erro claro (não exceção)
 assert.equal((await enviarPlanilha({ ...env, appsUrl: undefined }, "criar", {})).ok, false);
 assert.match((await enviarEmailRemessa(env, { destinatario: "T", destinatarios: [], enviado_por: "R", itens: [], url: null, gerado_em: "" })).erro, /não tem e-mail/);

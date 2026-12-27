@@ -83,6 +83,24 @@ with sync_playwright() as pw:
     assert page.locator("#nav [data-aba=enviar]").count() == 1 and page.locator("#nav [data-aba=destinatarios]").count() == 1
     assert page.locator("#nav [data-aba=cadastro]").count() == 0 and page.locator("#nav [data-aba=gestao]").count() == 0
     assert page.locator("#aba-enviar").is_visible(), "a Central deve abrir direto em Enviar guias"
+    # conta: alternar tema claro/escuro e trocar o PIN (4 dígitos, sequência aceita)
+    page.click("#btn-menu"); page.locator("#c-pin").wait_for()
+    rot = page.inner_text("#conta-corpo [data-tema-btn]").strip(); assert rot in ("Tema claro", "Tema escuro"), rot
+    antes = page.evaluate("document.documentElement.dataset.tema || 'auto'")
+    page.click("#conta-corpo [data-tema-btn]"); depois = page.evaluate("document.documentElement.dataset.tema")
+    assert depois in ("claro", "escuro") and depois != antes, (antes, depois)
+    assert page.inner_text("#conta-corpo [data-tema-btn]").strip() != rot, "o botão deve mostrar a ação oposta"
+    page.screenshot(path=str(OUT / "00-conta.png")); page.click("#c-pin")
+    assert page.get_attribute("#ac-novo", "maxlength") == "4" and page.get_attribute("#ac-novo2", "maxlength") == "4", "novo PIN: no máximo 4 dígitos"
+    page.fill("#ac-atual", "1111"); page.fill("#ac-novo", "12"); page.fill("#ac-novo2", "12"); page.click("#acao-ok")
+    page.locator("#acao-erro:not([hidden])").wait_for(); assert "exatamente 4" in page.inner_text("#acao-erro")
+    page.fill("#ac-novo", "1234"); page.fill("#ac-novo2", "1235"); page.click("#acao-ok")
+    page.locator("#acao-erro:not([hidden])").wait_for(); assert "não são iguais" in page.inner_text("#acao-erro")
+    page.fill("#ac-novo2", "1234"); confirmar(page)
+    assert psql("select deve_trocar_pin from public.perfis where email = 'central@teste.local'") == "f"
+    page.click("#btn-menu"); page.click("#c-pin"); page.fill("#ac-atual", "1234"); page.fill("#ac-novo", "1111"); page.fill("#ac-novo2", "1111"); confirmar(page)
+    page.click("#btn-menu"); page.click("#conta-corpo [data-tema-btn]"); page.click("#conta-fechar")
+    ok("Conta: tema claro/escuro alterna; PIN de 4 dígitos (1234 aceito) e confirmação do novo PIN")
     open("/tmp/e2e_sync.log", "w").close()
     # sem destinatário: o sistema avisa e leva ao cadastro
     page.locator("#en-sem-dest").wait_for(state="visible"); assert page.locator("#en-enviar").is_disabled()
@@ -179,8 +197,22 @@ with sync_playwright() as pw:
     login(page, "recepcao"); page.wait_for_timeout(500)
     assert page.locator("#nav button").count() == 0 or page.locator("#sem-acesso").is_visible(); ok("Recepção não vê telas de envio (mensagem de perfil sem acesso)")
 
+    # ---------- 4b. Link de acesso por e-mail: definir a senha e entrar ----------
+    sair(page)
+    page.goto(URL + "#acesso=e2e%3Aquimio%40teste.local&tipo=invite")
+    page.locator("#view-senha").wait_for(state="visible"); assert "#acesso" not in page.url, "o código não pode ficar na barra de endereço"
+    page.evaluate("document.querySelector('#form-senha').noValidate = true")   # o navegador já barra senha curta; aqui testa a checagem do próprio sistema
+    page.fill("#senha-nova", "curta"); page.fill("#senha-nova2", "curta"); page.click("#senha-salvar")
+    page.locator("#senha-erro:not([hidden])").wait_for(); assert "8 caracteres" in page.inner_text("#senha-erro")
+    page.fill("#senha-nova", "SenhaNova#2027"); page.fill("#senha-nova2", "SenhaNova#2027"); page.click("#senha-salvar")
+    page.locator("#view-app").wait_for(state="visible"); sair(page)
+    page.fill("#login-email", "quimio@teste.local"); page.fill("#login-senha", "SenhaNova#2027"); page.click("#login-entrar"); page.locator("#view-app").wait_for(state="visible"); sair(page)
+    page.goto(URL + "#acesso=e2e%3Ainexistente%40x.com&tipo=invite")
+    page.locator("#login-erro:not([hidden])").wait_for(); assert "venceu" in page.inner_text("#login-erro")
+    ok("link do e-mail: define a senha (mín. 8), entra com ela e recusa link inválido")
+
     # ---------- 5. Tema escuro / celular ----------
-    page.set_viewport_size({"width": 390, "height": 800})
+    login(page, "recepcao"); page.set_viewport_size({"width": 390, "height": 800})
     page.click("#btn-menu"); page.click("#dlg-conta [data-tema-btn]"); page.click("#dlg-conta [data-tema-btn]"); page.click("#conta-fechar"); sair(page)
     login(page, "central"); page.wait_for_timeout(500)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "rolagem horizontal no celular (Enviar)"

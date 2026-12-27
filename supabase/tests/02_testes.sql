@@ -228,6 +228,26 @@ begin
     perform t.afirma('anon não executa RPCs', t.como('anon', 'select public.sync_status()') like 'ERRO:%permission denied%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 12);
+  -- PIN: 4 dígitos, sequência aceita, outros tamanhos recusados; PIN inicial obriga a troca
+  declare r text; j jsonb;
+  begin
+    r := t.e('recep2@x', $q$public.trocar_pin('9999', '12345')$q$);
+    perform t.afirma('PIN novo com 5 dígitos é recusado', r like 'ERRO:%exatamente 4%', r);
+    r := t.e('recep2@x', $q$public.trocar_pin('9999', '123')$q$);
+    perform t.afirma('PIN novo com 3 dígitos é recusado', r like 'ERRO:%exatamente 4%', r);
+    j := t.j('central@x', $q$public.trocar_pin('1111', '1234')$q$);
+    perform t.afirma('PIN sequencial de 4 dígitos é aceito', (j ->> 'ok') = 'true', j::text);
+    j := t.j('central@x', $q$public.trocar_pin('1234', '0000')$q$);
+    perform t.afirma('PIN com dígitos repetidos também é aceito', (j ->> 'ok') = 'true', j::text);
+    r := t.e('central@x', $q$public.acesso_salvar('semperfil@x', 'Sem Perfil', 'recepcao', 'RECEPCAO', '123456')$q$);
+    perform t.afirma('PIN inicial de 6 dígitos é recusado', r like 'ERRO:%exatamente 4%', r);
+    j := t.j('central@x', $q$public.acesso_salvar('semperfil@x', 'Sem Perfil', 'recepcao', 'RECEPCAO', '4321')$q$);
+    perform t.afirma('acesso liberado exige trocar o PIN inicial', (j ->> 'ok') = 'true' and (select deve_trocar_pin from public.perfis where email = 'semperfil@x'));
+    j := t.j('central@x', 'public.acesso_convite_info()');
+    perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
+      and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
+  end;
+
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 13);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

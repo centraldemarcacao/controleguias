@@ -66,6 +66,13 @@ class H(BaseHTTPRequestHandler):
             return self.responder(200, arq.read_bytes(), TIPOS.get(arq.suffix, "application/octet-stream"))
         self.responder(404, b"nao encontrado", "text/plain")
 
+    def do_PUT(self):
+        u = urlparse(self.path); uid = self.uid()
+        if u.path == "/auth/v1/user" and uid:         # define a senha
+            sql(f"update auth.users set encrypted_password = extensions.crypt({lit(str(self.corpo().get('password', '')))}, extensions.gen_salt('bf')) where id = {lit(uid)}::uuid")
+            return self.responder(200, {"id": uid})
+        self.responder(404, {"message": "rota fora do mock"})
+
     def do_POST(self):
         u = urlparse(self.path)
         if u.path == "/auth/v1/token":
@@ -80,6 +87,11 @@ class H(BaseHTTPRequestHandler):
                 if not UUID.match(uid): return self.responder(400, {"error_code": "invalid_grant"})
             return self.responder(200, {"access_token": f"mock.{uid}", "refresh_token": f"r.{uid}", "expires_in": 3600, "user": {"id": uid, "factors": []}})
         if u.path == "/auth/v1/logout": return self.responder(204, b"")
+        if u.path == "/auth/v1/verify":              # link de convite/redefinição: token_hash de teste = "e2e:<e-mail>"
+            c = self.corpo(); mail = str(c.get("token_hash", "")).removeprefix("e2e:")
+            r = sql(f"select id from auth.users where lower(email) = lower({lit(mail)})")
+            if not UUID.match(r) or c.get("type") not in ("invite", "recovery", "magiclink"): return self.responder(403, {"error_code": "otp_expired", "msg": "Token has expired or is invalid"})
+            return self.responder(200, {"access_token": f"mock.{r}", "refresh_token": f"r.{r}", "expires_in": 3600, "user": {"id": r, "factors": []}})
         if u.path == "/functions/v1/guia-sync":     # imita a Edge Function: reserva a fila como service_role e marca tudo como enviado
             uid = self.uid()
             if not uid: return self.responder(401, {"message": "JWT inválido"})

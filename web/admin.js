@@ -77,24 +77,27 @@
       try {
         const l = await rpc('acessos_listar');
         el.innerHTML = `<div class="card"><div class="linha"><h2 class="fixo" data-ico="usuariomais">Acessos ao sistema</h2><button class="btn fixo" id="ac-novo" data-ico="mais">Liberar novo acesso</button></div>
-          <p class="dica">Só você (proprietário) vê esta tela. Para liberar: 1) envie o convite por e-mail; 2) a pessoa define a senha pelo link; 3) preencha o perfil e o PIN dela aqui. Sem perfil, o login não enxerga nada.</p>
+          <p class="dica">Só você (proprietário) vê esta tela. Para liberar: o sistema envia o convite por e-mail, a pessoa define a senha pelo link e, no primeiro acesso, troca o PIN inicial que você informou. Para quem esqueceu a senha ou perdeu o link, use "Reenviar link".</p>
           <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Setor</th><th>Situação</th><th></th></tr></thead><tbody>${l.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(PAPEL[p.papel] || p.papel)}</td><td>${esc(SETOR_NOME[p.setor] || p.setor || '—')}</td>
-            <td>${p.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td>${String(p.email).toLowerCase() === String(E.perfil.email || '').toLowerCase() ? '<small>você</small>' : `<button class="btn mini sec" data-at="${esc(p.email)}" data-v="${p.ativo ? 0 : 1}">${p.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`).join('')}</tbody></table></div></div>`;
+            <td>${p.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td class="acoes-linha">${String(p.email).toLowerCase() === String(E.perfil.email || '').toLowerCase() ? '<small>você</small>' : `<button class="btn mini sec" data-at="${esc(p.email)}" data-v="${p.ativo ? 0 : 1}">${p.ativo ? 'Desativar' : 'Reativar'}</button>`}${p.ativo ? ` <button class="btn mini sec" data-rl="${esc(p.email)}" data-nome="${esc(p.nome)}" data-papel="${esc(p.papel)}">Reenviar link</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
         $('#ac-novo').onclick = formulario;
-        el.onclick = async (ev) => { const b = ev.target.closest('[data-at]'); if (!b) return;
+        el.onclick = async (ev) => { const rl = ev.target.closest('[data-rl]');
+          if (rl) { if (!confirm(`Enviar um novo link de acesso para ${rl.dataset.rl}?`)) return; rl.disabled = true;
+            try { await window.CG.fn('guia-sync', { acao: 'convidar', email: rl.dataset.rl, nome: rl.dataset.nome, papel: rl.dataset.papel }); toast('Link enviado por e-mail.'); } catch (e) { toast(e.message, true); } finally { rl.disabled = false; } return; }
+          const b = ev.target.closest('[data-at]'); if (!b) return;
           if (b.dataset.v === '0' && !confirm(`Desativar o acesso de ${b.dataset.at}?`)) return;
           try { await acao('acesso_ativar', { p_email: b.dataset.at, p_ativo: b.dataset.v === '1' }); toast('Acesso atualizado.'); await carregar(); } catch (e) { toast(e.message, true); } };
       } catch (e) { el.innerHTML = `<div class="card"><p class="msg er">${esc(e.message)}</p></div>`; }
     }
     function formulario() {
-      abrirAcao({ titulo: 'Liberar novo acesso', resumo: 'Se a pessoa ainda não tem login, marque "Enviar convite". Se já recebeu o convite e definiu a senha, deixe desmarcado e só preencha o perfil.', pin: null, rotuloOk: 'Salvar',
+      abrirAcao({ titulo: 'Liberar novo acesso', resumo: 'O e-mail de convite sai pelo sistema, com os dados de acesso e o link para a pessoa definir a senha. Se ela já tem login, escolha "Não" e só preencha o perfil. O PIN inicial você informa pessoalmente.', pin: null, rotuloOk: 'Salvar',
         campos: [{ id: 'email', rotulo: 'E-mail', tipo: 'texto', obrigatorio: true }, { id: 'nome', rotulo: 'Nome', tipo: 'texto', obrigatorio: true },
           { id: 'papel', rotulo: 'Papel', tipo: 'select', opcoes: PAPEIS, obrigatorio: true },
           { id: 'convite', rotulo: 'Enviar convite por e-mail agora?', tipo: 'select', opcoes: [['sim', 'Sim, enviar convite'], ['nao', 'Não, a pessoa já tem login']], obrigatorio: true },
-          { id: 'pin', rotulo: 'PIN inicial (4 a 6 dígitos; a pessoa troca depois)', tipo: 'texto', obrigatorio: true }],
+          { id: 'pin', rotulo: 'PIN inicial (4 dígitos; a pessoa troca no primeiro acesso)', tipo: 'texto', obrigatorio: true }],
         enviar: async ({ vals }) => {
           const email = vals.email.toLowerCase();
-          if (vals.convite === 'sim') await window.CG.fn('guia-sync', { acao: 'convidar', email });
+          if (vals.convite === 'sim') await window.CG.fn('guia-sync', { acao: 'convidar', email, nome: vals.nome, papel: vals.papel });
           try { await acao('acesso_salvar', { p_email: email, p_nome: vals.nome, p_papel: vals.papel, p_setor: SETOR_PADRAO[vals.papel], p_pin: vals.pin }); }
           catch (e) { if (vals.convite === 'sim') return 'Convite enviado. Quando a pessoa definir a senha, volte aqui e salve o perfil (convite = "Não").'; throw e; }
           return vals.convite === 'sim' ? 'Convite enviado e perfil cadastrado.' : 'Perfil cadastrado.';

@@ -48,12 +48,23 @@
 <section id="view-pin" class="centro" hidden>
   <form id="form-pin" class="cartao-login">
     <h1>Defina o seu PIN</h1>
-    <p>O PIN (4 a 6 dígitos) confirma cada entrega e recebimento de guia. É pessoal e não deve ser compartilhado.</p>
+    <p>O PIN tem 4 dígitos e confirma ações importantes, como excluir uma guia. É pessoal e não deve ser compartilhado.</p>
     <label>PIN atual (o que a gestão lhe passou)<input id="pin-atual" type="password" inputmode="numeric" maxlength="6" autocomplete="off" required></label>
-    <label>Novo PIN<input id="pin-novo" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="off" required></label>
-    <label>Repita o novo PIN<input id="pin-novo2" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="off" required></label>
+    <label>Novo PIN (4 dígitos)<input id="pin-novo" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>
+    <label>Repita o novo PIN<input id="pin-novo2" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>
     <p class="msg er" id="pin-erro" role="alert" hidden></p>
     <button class="btn" type="submit">Salvar PIN</button>
+  </form>
+</section>
+
+<section id="view-senha" class="centro" hidden>
+  <form id="form-senha" class="cartao-login" autocomplete="off">
+    <h1>Defina a sua senha</h1>
+    <p>Escolha uma senha pessoal com pelo menos 8 caracteres. Depois disso, entre no sistema com o seu e-mail e esta senha.</p>
+    <label>Nova senha<input id="senha-nova" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+    <label>Repita a nova senha<input id="senha-nova2" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label>
+    <p class="msg er" id="senha-erro" role="alert" hidden></p>
+    <button class="btn" type="submit" id="senha-salvar">Salvar senha e entrar</button>
   </form>
 </section>
 

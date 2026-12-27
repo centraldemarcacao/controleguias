@@ -19,7 +19,7 @@
     clearTimeout(tToast); tToast = setTimeout(() => { t.hidden = true; }, erro ? 7000 : 3500);
   }
   const pill = (txt, cls = '') => `<span class="pill ${cls}">${esc(txt)}</span>`;
-  function mostrar(view) { ['config', 'login', 'pin'].forEach((v) => { $('#view-' + v).hidden = v !== view; }); $('#view-app').hidden = view !== 'app'; }
+  function mostrar(view) { ['config', 'login', 'pin', 'senha'].forEach((v) => { $('#view-' + v).hidden = v !== view; }); $('#view-app').hidden = view !== 'app'; }
 
   /* ---------------- sessão e API (GoTrue + PostgREST via fetch) ---------------- */
   const CHAVE_S = 'cg_sess';
@@ -143,7 +143,7 @@
     const { cfg } = acaoAtual; const erro = $('#acao-erro'); erro.hidden = true;
     const vals = {}; for (const c of cfg.campos || []) { const el = $('#ac-' + c.id); vals[c.id] = el.value.trim(); if (c.obrigatorio && !vals[c.id]) { erro.textContent = `Preencha: ${c.rotulo}.`; erro.hidden = false; return; } }
     let pin = $('#acao-pin').value;
-    if (cfg.pin === 'obrigatorio' && !/^\d{4,6}$/.test(pin || '')) { erro.textContent = 'Digite o seu PIN (4 a 6 dígitos).'; erro.hidden = false; return; }
+    if (cfg.pin === 'obrigatorio' && !/^\d{4,6}$/.test(pin || '')) { erro.textContent = 'Digite o seu PIN.'; erro.hidden = false; return; }
     if (cfg.pin === 'opcional' && !pin) pin = null;
     const ok = $('#acao-ok'); ok.disabled = true;
     try { const msg = await cfg.enviar({ vals, pin }); $('#dlg-acao').close(); if (msg) toast(msg); if (cfg.depois) await cfg.depois(); }
@@ -179,16 +179,21 @@
   /* ---------------- minha conta ---------------- */
   async function abrirConta() {
     const p = E.perfil; const mf = await rpc('mfa_estado').catch(() => null);
-    $('#conta-corpo').innerHTML = `<p><b>${esc(p.nome)}</b><br>${esc(PAPEL[p.papel])}${p.sector_name ? ' · ' + esc(p.sector_name) : ''}<br><small>${esc(p.email)}</small></p>
+    $('#conta-corpo').innerHTML = `<p><b>${esc(p.nome)}</b><br>${esc(PAPEL[p.papel])}${p.sector_name && p.sector_name !== PAPEL[p.papel] ? ' · ' + esc(p.sector_name) : ''}<br><small>${esc(p.email)}</small></p>
       <div class="acoes"><button class="btn sec" id="c-pin" data-ico="pin">Trocar PIN</button>
       <button class="btn sec" data-tema-btn></button><button class="btn perigo" id="c-sair" data-ico="sair">Sair</button></div>
       ${mf && mf.exigido && !mf.tem_fator ? '<p class="msg av">A verificação em duas etapas é obrigatória para o seu perfil: ative-a no app autenticador (cadastro pelo administrador).</p>' : ''}`;
     $('#c-sair').onclick = () => { $('#dlg-conta').close(); sair('LOGOUT'); };
     $('#c-pin').onclick = () => { $('#dlg-conta').close(); abrirAcao({ titulo: 'Trocar PIN', pin: null, rotuloOk: 'Salvar',
-      campos: [{ id: 'atual', rotulo: 'PIN atual', tipo: 'texto', obrigatorio: true }, { id: 'novo', rotulo: 'Novo PIN (4 a 6 dígitos)', tipo: 'texto', obrigatorio: true }],
-      enviar: async ({ vals }) => { await acao('trocar_pin', { p_atual: vals.atual, p_novo: vals.novo }); return 'PIN alterado.'; } });
-      $$('#ac-atual,#ac-novo').forEach((i) => { i.type = 'password'; i.inputMode = 'numeric'; i.maxLength = 6; i.autocomplete = 'off'; }); };
+      resumo: 'O PIN tem <b>4 dígitos</b> (pode ser sequencial, como 1234).',
+      campos: [{ id: 'atual', rotulo: 'PIN atual', tipo: 'texto', obrigatorio: true }, { id: 'novo', rotulo: 'Novo PIN (4 dígitos)', tipo: 'texto', obrigatorio: true }, { id: 'novo2', rotulo: 'Repita o novo PIN', tipo: 'texto', obrigatorio: true }],
+      enviar: async ({ vals }) => {
+        if (!/^\d{4}$/.test(vals.novo)) throw new Error('O novo PIN deve ter exatamente 4 números.');
+        if (vals.novo !== vals.novo2) throw new Error('Os dois PINs novos não são iguais.');
+        await acao('trocar_pin', { p_atual: vals.atual, p_novo: vals.novo }); return 'PIN alterado.'; } });
+      $$('#ac-atual,#ac-novo,#ac-novo2').forEach((i) => { i.type = 'password'; i.inputMode = 'numeric'; i.maxLength = i.id === 'ac-atual' ? 6 : 4; i.autocomplete = 'off'; }); };
     window.__icoRefresh && window.__icoRefresh();
+    if (window.__tema) window.__tema.desenhar($('#conta-corpo'));
     $('#dlg-conta').showModal();
   }
 
@@ -236,6 +241,7 @@
     $('#mfa-cancelar').addEventListener('click', () => sairLocal(''));
     $('#form-pin').addEventListener('submit', async (ev) => {
       ev.preventDefault(); const er = $('#pin-erro'); er.hidden = true;
+      if (!/^\d{4}$/.test($('#pin-novo').value)) { er.textContent = 'O novo PIN deve ter exatamente 4 números.'; er.hidden = false; return; }
       if ($('#pin-novo').value !== $('#pin-novo2').value) { er.textContent = 'Os dois PINs novos não são iguais.'; er.hidden = false; return; }
       try { await acao('trocar_pin', { p_atual: $('#pin-atual').value, p_novo: $('#pin-novo').value }); E.perfil.deve_trocar_pin = false; ['pin-atual', 'pin-novo', 'pin-novo2'].forEach((i) => { $('#' + i).value = ''; }); iniciarApp(); }
       catch (e) { er.textContent = e.message; er.hidden = false; }
@@ -245,6 +251,30 @@
     $('#conta-fechar').addEventListener('click', () => $('#dlg-conta').close());
     $('#btn-menu').addEventListener('click', abrirConta);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    $('#form-senha').addEventListener('submit', async (ev) => {
+      ev.preventDefault(); const er = $('#senha-erro'), b = $('#senha-salvar'); er.hidden = true;
+      const a = $('#senha-nova').value;
+      if (a.length < 8) { er.textContent = 'A senha precisa ter pelo menos 8 caracteres.'; er.hidden = false; return; }
+      if (a !== $('#senha-nova2').value) { er.textContent = 'As duas senhas não são iguais.'; er.hidden = false; return; }
+      b.disabled = true;
+      try {
+        await http('/auth/v1/user', { metodo: 'PUT', corpo: { password: a }, token: E.senhaTokens.access_token });
+        ['senha-nova', 'senha-nova2'].forEach((i) => { $('#' + i).value = ''; });
+        gravarSess(E.senhaTokens); E.senhaTokens = null; await entrar();
+      } catch (e) { er.textContent = /same|diferente|weak|fraca/i.test(e.message) ? 'Escolha uma senha diferente e mais forte.' : e.message; er.hidden = false; }
+      finally { b.disabled = false; }
+    });
+    // link recebido por e-mail (convite ou redefinição): troca o código por uma sessão e pede a nova senha
+    async function tratarLinkAcesso() {
+      const h = new URLSearchParams(location.hash.replace(/^#/, '')); const cod = h.get('acesso'), tp = h.get('tipo');
+      if (!cod || !['invite', 'recovery', 'magiclink'].includes(tp)) return false;
+      history.replaceState(null, '', location.pathname + location.search); gravarSess(null);
+      try { E.senhaTokens = tokens(await http('/auth/v1/verify', { corpo: { type: tp, token_hash: cod } })); mostrar('senha'); $('#senha-nova').focus(); }
+      catch { sairLocal('Este link de acesso venceu ou já foi usado. Peça um novo link ao responsável pelo sistema.'); }
+      return true;
+    }
+    window.addEventListener('hashchange', tratarLinkAcesso);
+    if (await tratarLinkAcesso()) return;
     if (lerSess()) { gravarSess(lerSess()); await entrar(); } else mostrar('login');
   }
 
