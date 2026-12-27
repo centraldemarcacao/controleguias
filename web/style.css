@@ -156,3 +156,6 @@ td.acoes-linha{white-space:nowrap}
 .nav button,.nav button[aria-current="page"]{font-weight:600}
 .nav button{display:inline-flex;align-items:center;gap:.4rem;min-height:2.4rem}
 .linha:has(> b.fixo),.linha:has(> h2){margin-bottom:.7rem}
+
+/* aviso dentro do resumo do diálogo de ação (ex.: excluir guia): bloco único, sem fundo recortado */
+#acao-resumo .aviso-exclusao{display:block;margin-top:.7rem;padding:.6rem .8rem;border-radius:8px;border-left:4px solid var(--er);background:var(--er-bg);color:var(--er);font-weight:500;line-height:1.45}

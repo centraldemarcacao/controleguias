@@ -177,6 +177,7 @@ with sync_playwright() as pw:
     page.locator("#gv-corpo tr:has-text('Tadeu Silva') [data-ex]").click()
     page.fill("#ac-confirma", "talvez"); page.fill("#acao-pin", "1111"); page.click("#acao-ok")
     page.locator("#acao-erro:not([hidden])").wait_for(); assert "EXCLUIR" in page.inner_text("#acao-erro")
+    page.screenshot(path=str(OUT / "06-excluir.png"))
     page.fill("#ac-confirma", "EXCLUIR"); page.fill("#acao-pin", "9999"); page.click("#acao-ok")
     page.locator("#acao-erro:not([hidden])").wait_for(); ok("exclusão exige a palavra EXCLUIR e o PIN correto")
     page.fill("#acao-pin", "1111"); page.click("#acao-ok"); page.locator("#toast:not([hidden])").wait_for(); page.wait_for_timeout(900)

@@ -162,7 +162,7 @@
   /* ---------------- excluir guia (exclusão lógica: apaga o nome) ---------------- */
   function excluirGuia(g, depois) {
     abrirAcao({ titulo: 'Excluir guia', pin: 'obrigatorio', rotuloOk: 'Excluir definitivamente',
-      resumo: `<b>${esc(g.numero)}</b> · ${esc(g.paciente)}${g.convenio ? ' · ' + esc(g.convenio) : ''}<br><br><span class="msg er">Atenção: o nome do paciente é apagado, a guia sai das telas e da planilha, e a ação não pode ser desfeita. Só a trilha de auditoria (sem dados pessoais) permanece.</span>`,
+      resumo: `<b>${esc(g.numero)}</b> · ${esc(g.paciente)}${g.convenio ? ' · ' + esc(g.convenio) : ''}<div class="aviso-exclusao">Atenção: o nome do paciente é apagado, a guia sai das telas e da planilha, e a ação não pode ser desfeita. Só a trilha de auditoria (sem dados pessoais) permanece.</div>`,
       campos: [{ id: 'confirma', rotulo: 'Digite EXCLUIR para confirmar', tipo: 'texto', obrigatorio: true }],
       enviar: async ({ vals, pin }) => {
         if (vals.confirma.toUpperCase() !== 'EXCLUIR') throw new Error('Digite EXCLUIR para confirmar.');
