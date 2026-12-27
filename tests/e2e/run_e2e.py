@@ -92,6 +92,12 @@ with sync_playwright() as pw:
     assert page.inner_text("#conta-corpo [data-tema-btn]").strip() != rot, "o botão deve mostrar a ação oposta"
     page.screenshot(path=str(OUT / "00-conta.png")); page.click("#c-pin")
     assert page.get_attribute("#ac-novo", "maxlength") == "4" and page.get_attribute("#ac-novo2", "maxlength") == "4", "novo PIN: no máximo 4 dígitos"
+    # digitando como uma pessoa: Enter no PIN atual vai ao próximo campo (não envia) e o aviso some ao digitar
+    page.click("#ac-atual"); page.keyboard.type("1111"); page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "ac-novo" and page.locator("#acao-erro").is_hidden(), "Enter não deve enviar com campos vazios"
+    page.keyboard.type("1234"); page.keyboard.press("Enter"); assert page.evaluate("document.activeElement.id") == "ac-novo2"
+    page.click("#acao-ok"); page.locator("#acao-erro:not([hidden])").wait_for(); assert "Repita" in page.inner_text("#acao-erro") or "preencha" in page.inner_text("#acao-erro").lower()
+    page.keyboard.type("1"); assert page.locator("#acao-erro").is_hidden(), "o aviso deve sumir ao voltar a digitar"
     page.fill("#ac-atual", "1111"); page.fill("#ac-novo", "12"); page.fill("#ac-novo2", "12"); page.click("#acao-ok")
     page.locator("#acao-erro:not([hidden])").wait_for(); assert "exatamente 4" in page.inner_text("#acao-erro")
     page.fill("#ac-novo", "1234"); page.fill("#ac-novo2", "1235"); page.click("#acao-ok")

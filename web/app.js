@@ -133,6 +133,14 @@
       return `<label>${esc(c.rotulo)}<input id="ac-${c.id}" type="text" maxlength="200" value="${esc(c.valor || '')}"${req}></label>`;
     }).join('');
     $('#acao-pin-wrap').hidden = !cfg.pin;
+    // o aviso some assim que a pessoa volta a digitar; Enter num campo leva ao próximo (só o último envia)
+    f.oninput = () => { $('#acao-erro').hidden = true; };
+    const campos = [...$$('#acao-campos input')];
+    campos.forEach((el, i) => el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const prox = campos[i + 1] || (cfg.pin ? $('#acao-pin') : null);
+      if (prox) { e.preventDefault(); prox.focus(); }
+    }));
     $('#acao-quem').textContent = E.perfil.nome + (cfg.pin === 'opcional' ? ' (opcional)' : '');
     $('#acao-pin').value = ''; $('#acao-ok').textContent = cfg.rotuloOk || 'Confirmar'; $('#acao-ok').disabled = false;
     $('#dlg-acao').showModal();
@@ -141,7 +149,7 @@
   async function enviarAcao(ev) {
     ev.preventDefault();
     const { cfg } = acaoAtual; const erro = $('#acao-erro'); erro.hidden = true;
-    const vals = {}; for (const c of cfg.campos || []) { const el = $('#ac-' + c.id); vals[c.id] = el.value.trim(); if (c.obrigatorio && !vals[c.id]) { erro.textContent = `Preencha: ${c.rotulo}.`; erro.hidden = false; return; } }
+    const vals = {}; for (const c of cfg.campos || []) { const el = $('#ac-' + c.id); vals[c.id] = el.value.trim(); if (c.obrigatorio && !vals[c.id]) { erro.textContent = `Preencha: ${c.rotulo}.`; erro.hidden = false; el.focus(); return; } }
     let pin = $('#acao-pin').value;
     if (cfg.pin === 'obrigatorio' && !/^\d{4,6}$/.test(pin || '')) { erro.textContent = 'Digite o seu PIN.'; erro.hidden = false; return; }
     if (cfg.pin === 'opcional' && !pin) pin = null;
