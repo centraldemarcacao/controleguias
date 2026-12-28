@@ -12,6 +12,9 @@ var ABA_CONSULTA = 'Consultas', ABA_QUIMIO = 'Quimioterapia', ABA_ANTIGA = 'Guia
 var COLUNAS = ['Vínculo', 'Data/hora', 'Paciente', 'Convênio', 'Destinatário', 'Enviado por', 'Guia', 'Remessa'];
 var JANELA_S = 300;
 
+// Abrir o endereço /exec no navegador mostra esta linha: serve para conferir qual versão do código está no ar.
+function doGet() { return ContentService.createTextOutput('Controle de Guias - planilha v14 (abas Consultas e Quimioterapia)'); }
+
 function doPost(e) {
   try {
     var segredo = PropertiesService.getScriptProperties().getProperty('SHEETS_HMAC_SECRET');
@@ -99,7 +102,10 @@ function criarLote(d) {
 
 function excluir(d) {
   if (!d || !/^[0-9a-f-]{36}$/.test(String(d.sync_id))) return { ok: false, erro: 'Vínculo inválido.' };
-  [ABA_CONSULTA, ABA_QUIMIO].forEach(function (nome) { var sh = aba(nome), linha = achar(sh, d.sync_id); if (linha > 0) sh.deleteRow(linha); });   // já removida = sucesso
+  [ABA_CONSULTA, ABA_QUIMIO, ABA_ANTIGA].forEach(function (nome) {
+    var sh = nome === ABA_ANTIGA ? SpreadsheetApp.getActive().getSheetByName(nome) : aba(nome);   // "Guias" antiga: só se ainda existir
+    var linha = sh ? achar(sh, d.sync_id) : -1; if (linha > 0) sh.deleteRow(linha);
+  });   // já removida = sucesso
   return { ok: true };
 }
 
