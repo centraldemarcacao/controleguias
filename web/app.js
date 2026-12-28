@@ -123,6 +123,17 @@
   let acaoAtual = null;
   /* cfg: { titulo, resumo(html), campos:[{id,rotulo,tipo:'texto'|'area'|'select',opcoes:[[v,t]],obrigatorio,valor}], pin:'obrigatorio'|'opcional'|null,
             enviar:async({vals,pin})=>msg, depois?:fn, rotuloOk? } */
+  // Nome de pessoa em Title Case pt-BR: tira espaços extras, "rauan  COSTA" -> "Rauan Costa"; da/de/do/das/dos/e ficam em minúsculas (menos na 1ª palavra).
+  const MINUSC = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
+  function tituloPtBr(s) {
+    const v = String(s ?? '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR');
+    if (!v) return '';
+    const cap = (w) => w.replace(/(^|-)(\p{L})/gu, (_, h, c) => h + c.toLocaleUpperCase('pt-BR'));
+    return v.split(' ').map((w, i) => (i > 0 && MINUSC.has(w) ? w : cap(w))).join(' ');
+  }
+  // Aplica no onBlur (ao sair do campo); o servidor normaliza de novo antes de gravar.
+  function aoSair(el) { if (el) el.addEventListener('blur', () => { el.value = tituloPtBr(el.value); }); }
+
   function abrirAcao(cfg) {
     const f = $('#form-acao'); f.noValidate = true; $('#acao-erro').hidden = true; acaoAtual = { cfg };
     $('#acao-titulo').textContent = cfg.titulo; $('#acao-resumo').innerHTML = cfg.resumo || ''; $('#acao-resumo').hidden = !cfg.resumo;
@@ -133,6 +144,7 @@
       return `<label>${esc(c.rotulo)}<input id="ac-${c.id}" type="text" maxlength="200" value="${esc(c.valor || '')}"${req}></label>`;
     }).join('');
     $('#acao-pin-wrap').hidden = !cfg.pin;
+    (cfg.campos || []).filter((c) => c.nomePessoa).forEach((c) => aoSair($('#ac-' + c.id)));
     // o aviso some assim que a pessoa volta a digitar; Enter num campo leva ao próximo (só o último envia)
     f.oninput = () => { $('#acao-erro').hidden = true; };
     const campos = [...$$('#acao-campos input')];
@@ -149,7 +161,7 @@
   async function enviarAcao(ev) {
     ev.preventDefault();
     const { cfg } = acaoAtual; const erro = $('#acao-erro'); erro.hidden = true;
-    const vals = {}; for (const c of cfg.campos || []) { const el = $('#ac-' + c.id); vals[c.id] = el.value.trim(); if (c.obrigatorio && !vals[c.id]) { erro.textContent = `Preencha: ${c.rotulo}.`; erro.hidden = false; el.focus(); return; } }
+    const vals = {}; for (const c of cfg.campos || []) { const el = $('#ac-' + c.id); vals[c.id] = c.nomePessoa ? tituloPtBr(el.value) : el.value.trim(); if (c.obrigatorio && !vals[c.id]) { erro.textContent = `Preencha: ${c.rotulo}.`; erro.hidden = false; el.focus(); return; } }
     let pin = $('#acao-pin').value;
     if (cfg.pin === 'obrigatorio' && !/^\d{4,6}$/.test(pin || '')) { erro.textContent = 'Digite o seu PIN.'; erro.hidden = false; return; }
     if (cfg.pin === 'opcional' && !pin) pin = null;
@@ -287,7 +299,7 @@
   }
 
   const TODOS = ['central_guias', 'recepcao', 'quimio', 'gestor', 'admin'];
-  window.CG = { excluirGuia, $, $$, esc, rpc, acao, fn, sincronizar, convenios, toast, fmtDH, PAPEL, pill, abrirAcao, baixarTabela, estado: E, registrarAba, irPara, TODOS };
+  window.CG = { titulo: tituloPtBr, aoSair, excluirGuia, $, $$, esc, rpc, acao, fn, sincronizar, convenios, toast, fmtDH, PAPEL, pill, abrirAcao, baixarTabela, estado: E, registrarAba, irPara, TODOS };
   document.addEventListener('DOMContentLoaded', () => { setTimeout(iniciar, 0); });
   // envio.js e admin.js registram as abas antes de iniciar() montar a navegação
 })();

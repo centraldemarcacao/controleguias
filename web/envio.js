@@ -51,6 +51,7 @@
       $('#en-dest').onchange = () => { ultimoDest = $('#en-dest').value; infoDest(); atualizar(); };
       $('#en-conv').onchange = () => { ultimoConv = $('#en-conv').value; };
       $('#en-add').addEventListener('submit', (ev) => { ev.preventDefault(); adicionar(); });
+      window.CG.aoSair($('#en-nome'));
       $('#en-enviar').onclick = enviar;
       $('#en-tipo').onchange = () => { ultimoTipo = $('#en-tipo').value; };
       $('#en-imprimir').onclick = () => {
@@ -68,7 +69,7 @@
 
     function adicionar() {
       const er = $('#en-erro'); er.hidden = true;
-      const nome = $('#en-nome').value.replace(/\s+/g, ' ').trim(), conv = convs.find((c) => String(c.id) === $('#en-conv').value);
+      const nome = window.CG.titulo($('#en-nome').value), conv = convs.find((c) => String(c.id) === $('#en-conv').value);
       if (nome.length < 2) { er.textContent = 'Informe o nome do paciente.'; er.hidden = false; return; }
       if (!conv) { er.textContent = 'Escolha o convênio deste paciente.'; er.hidden = false; return; }
       if (itens.length >= 60) { er.textContent = 'Máximo de 60 pacientes por remessa.'; er.hidden = false; return; }
@@ -179,7 +180,7 @@
     }
     function formulario(d) {
       abrirAcao({ titulo: d ? 'Editar destinatário' : 'Novo destinatário', resumo: '', pin: null, rotuloOk: 'Salvar',
-        campos: [{ id: 'nome', rotulo: 'Nome de quem recebe', tipo: 'texto', obrigatorio: true, valor: d ? d.nome : '' },
+        campos: [{ id: 'nome', rotulo: 'Nome de quem recebe', tipo: 'texto', nomePessoa: true, obrigatorio: true, valor: d ? d.nome : '' },
           { id: 'email', rotulo: 'E-mail (recebe a lista de pacientes)', tipo: 'texto', obrigatorio: true, valor: d ? d.email : '' }],
         enviar: async ({ vals }) => { await acao('destinatario_salvar', { p_id: d ? d.id : null, p_nome: vals.nome, p_email: vals.email, p_ativo: d ? d.ativo : true }); return d ? 'Destinatário atualizado.' : 'Destinatário cadastrado.'; },
         depois: carregar });

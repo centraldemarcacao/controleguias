@@ -90,7 +90,7 @@
     }
     function formulario() {
       abrirAcao({ titulo: 'Liberar novo acesso', resumo: 'O e-mail de convite sai pelo sistema, com os dados de acesso e o link para a pessoa definir a senha. Se ela já tem login, escolha "Não" e só preencha o perfil. O PIN inicial você informa pessoalmente.', pin: null, rotuloOk: 'Salvar',
-        campos: [{ id: 'email', rotulo: 'E-mail', tipo: 'texto', obrigatorio: true }, { id: 'nome', rotulo: 'Nome', tipo: 'texto', obrigatorio: true },
+        campos: [{ id: 'email', rotulo: 'E-mail', tipo: 'texto', obrigatorio: true }, { id: 'nome', rotulo: 'Nome', tipo: 'texto', nomePessoa: true, obrigatorio: true },
           { id: 'papel', rotulo: 'Perfil de acesso', tipo: 'select', opcoes: PAPEIS, obrigatorio: true },
           { id: 'convite', rotulo: 'Enviar convite por e-mail agora?', tipo: 'select', opcoes: [['sim', 'Sim, enviar convite'], ['nao', 'Não, a pessoa já tem login']], obrigatorio: true },
           { id: 'pin', rotulo: 'PIN inicial (4 dígitos; a pessoa troca no primeiro acesso)', tipo: 'texto', obrigatorio: true }],

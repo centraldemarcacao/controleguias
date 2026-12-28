@@ -112,8 +112,8 @@ with sync_playwright() as pw:
     page.locator("#en-sem-dest").wait_for(state="visible"); assert page.locator("#en-enviar").is_disabled()
     ok("Enviar guias avisa quando não há destinatário e bloqueia o envio")
     aba(page, "destinatarios"); page.locator("#ds-novo").wait_for(); page.click("#ds-novo")
-    page.fill("#ac-nome", "Thalita E2E"); page.fill("#ac-email", "thalita@exemplo.org"); confirmar(page)
-    page.wait_for_timeout(500); assert "Thalita E2E" in page.inner_text("#aba-destinatarios") and "thalita@exemplo.org" in page.inner_text("#aba-destinatarios")
+    page.fill("#ac-nome", "Thalita Lima"); page.fill("#ac-email", "thalita@exemplo.org"); confirmar(page)
+    page.wait_for_timeout(500); assert "Thalita Lima" in page.inner_text("#aba-destinatarios") and "thalita@exemplo.org" in page.inner_text("#aba-destinatarios")
     page.click("#ds-novo"); page.fill("#ac-nome", "Sem Email"); page.fill("#ac-email", "invalido"); page.click("#acao-ok")
     page.locator("#acao-erro:not([hidden])").wait_for(); assert "e-mail" in page.inner_text("#acao-erro").lower(); page.click("#acao-cancelar")
     ok("destinatário cadastrado com e-mail; e-mail inválido é recusado")
@@ -130,11 +130,14 @@ with sync_playwright() as pw:
     # remessa: 3 pacientes, cada um com o seu convênio
     aba(page, "enviar"); page.wait_for_timeout(400)
     assert page.locator("#en-sem-dest").is_hidden() and page.locator("#en-enviar").is_disabled()
-    page.select_option("#en-dest", label="Thalita E2E")
+    page.select_option("#en-dest", label="Thalita Lima")
     page.fill("#en-nome", "x"); page.click("#en-add button[type=submit]"); page.locator("#en-erro:not([hidden])").wait_for()
+    page.fill("#en-nome", "  joão   DOS santos"); page.press("#en-nome", "Tab"); assert page.input_value("#en-nome") == "João dos Santos", page.input_value("#en-nome")
+    page.fill("#en-nome", "RAUAN COSTA E SILVA"); page.locator("#en-conv").focus(); assert page.input_value("#en-nome") == "Rauan Costa e Silva"; page.fill("#en-nome", "")
+    ok("nome do paciente vira Title Case pt-BR ao sair do campo")
     for nome, conv in [("Jurema Brito", "SUS"), ("Carolina Silvestre", "Particular"), ("Tadeu Silva", "SUS")]:
         page.fill("#en-nome", nome); page.select_option("#en-conv", label=conv); page.press("#en-nome", "Enter"); page.wait_for_timeout(150)
-    assert page.locator("#en-lista tbody tr").count() == 3 and "Enviar 3 guia(s) para Thalita E2E" in page.inner_text("#en-enviar")
+    assert page.locator("#en-lista tbody tr").count() == 3 and "Enviar 3 guia(s) para Thalita Lima" in page.inner_text("#en-enviar")
     page.locator("#en-lista tr:has-text('Tadeu Silva') [data-rm]").click(); assert page.locator("#en-lista tbody tr").count() == 2
     page.fill("#en-nome", "Tadeu Silva"); page.select_option("#en-conv", label="Particular"); page.select_option("#en-tipo", label="Quimioterapia"); page.click("#en-add button[type=submit]")
     assert page.locator("#en-lista tbody tr").count() == 3
@@ -149,7 +152,7 @@ with sync_playwright() as pw:
     et.locator(".etq").first.wait_for(timeout=10000)
     assert et.locator(".etq").count() == 3 and et.locator(".folha").count() == 1, "as 3 etiquetas devem caber numa única folha"
     tx = et.inner_text("#folhas")
-    for esperado in ("Jurema Brito", "Carolina Silvestre", "Tadeu Silva", "Para: Thalita E2E", "Convênio: SUS", "Convênio: Particular"):
+    for esperado in ("Jurema Brito", "Carolina Silvestre", "Tadeu Silva", "Para: Thalita Lima", "Convênio: SUS", "Convênio: Particular"):
         assert esperado in tx, (esperado, tx)
     assert "De:" not in tx and "Carla Central" not in tx, "a etiqueta deve mostrar só quem recebe"
     assert et.evaluate("(() => { const g = document.querySelector('.grade'); return g.scrollHeight <= g.clientHeight + 1 && document.querySelector('.folha').scrollHeight <= document.querySelector('.folha').clientHeight + 1; })()"), "etiquetas estouram a folha"
@@ -159,7 +162,7 @@ with sync_playwright() as pw:
     assert psql("select count(*) from guides where remessa_id is not null") == "3" and psql("select count(distinct convenio_id) from guides where remessa_id is not null") == "2"
     log = open("/tmp/e2e_sync.log").read()
     assert '"email_remessa"' in log and "thalita@exemplo.org" in log and "Carolina Silvestre" in log and "Carla Central" in log, log[:500]
-    assert log.count('"planilha_lote"') == 1 and '"destinatario": "Thalita E2E"' in log and '"remessa": "' in log
+    assert log.count('"planilha_lote"') == 1 and '"destinatario": "Thalita Lima"' in log and '"remessa": "' in log
     assert log.index('"email_remessa"') < log.index('"planilha_lote"'), "o e-mail deve sair antes da planilha"
     assert psql("select count(*) from sync_fila where status='enviado'") == "4" and psql("select count(*) from sync_fila where status<>'enviado'") == "0"
     assert page.locator("#en-lista tbody tr").count() == 0 and page.locator("#en-enviar").is_disabled(), "lista deve esvaziar após o envio"
@@ -174,7 +177,7 @@ with sync_playwright() as pw:
     aba(page, "guias"); page.locator("#gv-corpo tr").first.wait_for()
     assert page.locator("#gv-corpo tr").count() == 3 and "3 guia(s)" in page.inner_text("#gv-total")
     page.fill("#gv-q", "carol"); page.click("#gv-form button[type=submit]"); page.wait_for_timeout(500)
-    assert page.locator("#gv-corpo tr").count() == 1 and "Carolina Silvestre" in page.inner_text("#gv-corpo") and "Thalita E2E" in page.inner_text("#gv-corpo")
+    assert page.locator("#gv-corpo tr").count() == 1 and "Carolina Silvestre" in page.inner_text("#gv-corpo") and "Thalita Lima" in page.inner_text("#gv-corpo")
     page.click("#gv-limpar"); page.wait_for_timeout(500); page.select_option("#gv-conv", label="Particular"); page.click("#gv-form button[type=submit]"); page.wait_for_timeout(500)
     assert page.locator("#gv-corpo tr").count() == 2 and "Jurema" not in page.inner_text("#gv-corpo")
     page.screenshot(path=str(OUT / "02-guias-enviadas.png")); ok("Guias enviadas: busca por nome e filtro por convênio")

@@ -259,12 +259,17 @@ begin
     j := t.j('central@x', $q$public.acesso_salvar('semperfil@x', 'Sem Perfil', 'gestor', null, '4321')$q$);
     perform t.afirma('acesso liberado exige trocar o PIN inicial', (j ->> 'ok') = 'true' and (select deve_trocar_pin from public.perfis where email = 'semperfil@x'));
     perform t.afirma('acesso_salvar só aceita Controle de Guias, Gestor e Administrador', t.e('central@x', $q$public.acesso_salvar('semperfil@x', 'X', 'recepcao', 'RECEPCAO', '4321')$q$) like 'ERRO:%Perfil inválido%');
+    perform t.afirma('nomes em Title Case pt-BR', public._titulo_ptbr('  rauan   COSTA ') = 'Rauan Costa' and public._titulo_ptbr('MARIA DA SILVA E SOUSA') = 'Maria da Silva e Sousa'
+      and public._titulo_ptbr('de oliveira') = 'De Oliveira' and public._titulo_ptbr('ana-maria dos SANTOS') = 'Ana-Maria dos Santos' and public._titulo_ptbr('josé d''ávila') = 'José D''ávila' and public._titulo_ptbr('') = '',
+      public._titulo_ptbr('josé d''ávila'));
+    perform t.afirma('destinatário e paciente são gravados em Title Case', (t.j('central@x', $q$public.destinatario_salvar(null, 'maria DA  silva', 'maria.silva@exemplo.org')$q$) -> 'destinatario' ->> 'nome') = 'Maria da Silva'
+      and public._validar_nome_paciente('  joão   DOS santos ') = 'João dos Santos');
     perform t.afirma('setor "Controle de Guias" renomeado', (select name from public.sectors where code = 'CENTRAL') = 'Controle de Guias');
     j := t.j('central@x', 'public.acesso_convite_info()');
     perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
       and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 14);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 15);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;
