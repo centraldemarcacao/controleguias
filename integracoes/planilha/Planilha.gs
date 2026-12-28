@@ -10,6 +10,7 @@
  */
 var ABA_CONSULTA = 'Consultas', ABA_QUIMIO = 'Quimioterapia', ABA_ANTIGA = 'Guias';   // a aba antiga "Guias" vira "Consultas" sozinha
 var COLUNAS = ['Vínculo', 'Data/hora', 'Paciente', 'Convênio', 'Destinatário', 'Enviado por', 'Guia', 'Remessa'];
+var VERSAO = 'v14';
 var JANELA_S = 300;
 
 // Abrir o endereço /exec no navegador mostra esta linha: serve para conferir qual versão do código está no ar.
@@ -21,7 +22,7 @@ function doPost(e) {
     if (!segredo) return saida({ ok: false, erro: 'Segredo não configurado no Apps Script.' });
     var m = JSON.parse(e.postData.contents);
     if (!/^\d{10}$/.test(String(m.ts)) || !/^[A-Za-z0-9-]{8,64}$/.test(String(m.nonce)) || (m.op !== 'criar' && m.op !== 'criar_lote' && m.op !== 'excluir') || typeof m.payload !== 'string') {
-      return saida({ ok: false, erro: 'Requisição malformada.' });
+      return saida({ ok: false, erro: 'Requisição malformada [v14] ts=' + /^\d{10}$/.test(String(m.ts)) + ' nonce=' + /^[A-Za-z0-9-]{8,64}$/.test(String(m.nonce)) + ' op=' + String(m.op).slice(0, 20) + ' payload=' + typeof m.payload + '.' });
     }
     if (Math.abs(Math.floor(Date.now() / 1000) - Number(m.ts)) > JANELA_S) return saida({ ok: false, erro: 'Data/hora fora da janela.' });
     var esperado = hex(Utilities.computeHmacSha256Signature(m.ts + '.' + m.nonce + '.' + m.op + '.' + m.payload, segredo));

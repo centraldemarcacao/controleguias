@@ -6,7 +6,7 @@ Segredos (senhas, chaves) **nunca** vão para o chat nem para o repositório: vo
 ## O que o sistema faz
 1. **Destinatários:** cadastre quem recebe as guias (nome + e-mail).
 2. **Enviar guias:** escolha o destinatário, digite os pacientes um por um (cada um com o seu convênio) e clique **Enviar**.
-   Ao enviar: o **e-mail** sai na hora para o destinatário (nomes + convênios), a **planilha** é preenchida e as **etiquetas** abrem para imprimir numa única folha, mostrando só **"Para: destinatário"**.
+   Ao enviar: o **e-mail** sai na hora para o destinatário (nomes + convênios), a **planilha** é preenchida e, se você marcar "Imprimir as etiquetas ao enviar" (ou clicar em "Imprimir etiquetas" depois), elas abrem numa única folha, mostrando só **"Para: destinatário"**. Cada paciente é **Consulta** ou **Quimioterapia** e vai para a aba correspondente.
 3. **Guias enviadas:** buscar por nome, convênio ou destinatário; exportar; excluir (apaga o nome, definitivo).
 4. **Convênios, Sincronização e Acessos** (Acessos só para o proprietário).
 
@@ -17,7 +17,7 @@ Segredos (senhas, chaves) **nunca** vão para o chat nem para o repositório: vo
 2. Abra a planilha **"Controle de Guias"** → menu **Extensões → Apps Script**. Apague o conteúdo de `Code.gs` e cole **somente** o arquivo `integracoes/planilha/Planilha.gs`. Salve.
 3. Engrenagem **Configurações do projeto → Propriedades do script → Adicionar**: nome `SHEETS_HMAC_SECRET`, valor = o segredo do passo 1.
 4. **Implantar → Nova implantação → tipo "App da Web"** → *Executar como:* **Eu** → *Quem pode acessar:* **Qualquer pessoa** → Implantar. Autorize quando o Google pedir. Copie a URL que termina em `/exec`.
-   (A segurança vem da assinatura HMAC + horário + código único: sem a assinatura nada é gravado.) A aba **Guias** é criada sozinha no primeiro envio.
+   (A segurança vem da assinatura HMAC + horário + código único: sem a assinatura nada é gravado.) As abas **Consultas** e **Quimioterapia** são criadas sozinhas no primeiro envio de cada tipo (uma aba antiga "Guias" vira "Consultas"). Para conferir a versão no ar, abra a URL `/exec` numa janela anônima: deve mostrar "Controle de Guias - planilha v14". Ao trocar o código, use sempre **Implantar → Gerenciar implantações → lápis → Nova versão** (a URL não muda).
 
 ### 2. E-mail (Brevo)
 1. Crie a conta gratuita em brevo.com e valide seu e-mail.
@@ -40,7 +40,7 @@ Painel do projeto → **Edge Functions → Secrets → Add new secret**. Cadastr
 ### 4. Primeiro acesso
 1. Abra **https://centraldemarcacao.github.io/controleguias/** e entre com seu e-mail e senha.
 2. **Conta → Trocar PIN** e troque o PIN provisório (1234 é fraco e foi exposto em conversa).
-3. Permita **pop-ups** para o site no navegador (as etiquetas abrem ao clicar em Enviar). Se bloquear, use *Reimprimir etiquetas* em *Últimas remessas*.
+3. Se for imprimir etiquetas, permita **pop-ups** para o site no navegador. Se bloquear, use *Reimprimir etiquetas* em *Últimas remessas*.
 4. **Destinatários → Novo destinatário** (ex.: Thalita + o e-mail dela).
 5. **Convênios:** confira a lista (SUS e Particular já existem); crie os demais.
 6. **Enviar guias:** destinatário → pacientes (Jurema Brito, Carolina Silvestre, Tadeu Silva…, cada um com o convênio) → **Enviar**.
