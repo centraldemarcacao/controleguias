@@ -38,12 +38,12 @@ assert.equal(JSON.parse(lote.payload).linhas.length, 2);
 assert.equal(lote.sig, await hmacHex(env.sheetsSecret, `${lote.ts}.${lote.nonce}.criar_lote.${lote.payload}`));
 // e-mail da remessa: vai ao destinatário, com nomes escapados e remetente
 const brev = JSON.parse(chamadas.find((c) => c.u.includes("brevo") && c.o.body.includes("Thalita")).o.body);
-assert.deepEqual(brev.to, [{ email: "t@x.com" }]); assert.equal(brev.subject, "2 guias enviadas para Thalita");
+assert.deepEqual(brev.to, [{ email: "t@x.com" }]); assert.equal(brev.subject, "Envio de 2 guias - Thalita");
 assert.ok(brev.htmlContent.includes("Rauan") && brev.htmlContent.includes("Jurema &lt;i&gt;") && !brev.htmlContent.includes("<i>"));
 assert.ok(brev.textContent.includes("1. Jurema <i> - SUS") && brev.textContent.includes("2. Tadeu - Particular"));
 // link da planilha: botão no HTML e linha no texto; endereço que não é https não vira link
 assert.ok(brev.htmlContent.includes('href="https://docs.google.com/spreadsheets/d/abc/edit"') && brev.htmlContent.includes("Abrir planilha"));
-assert.ok(brev.textContent.includes("Planilha: https://docs.google.com/spreadsheets/d/abc/edit"));
+assert.ok(brev.textContent.includes("Planilha de controle: https://docs.google.com/spreadsheets/d/abc/edit"));
 const semLink = { destinatario: "T", enviado_por: "R", itens: [{ paciente: "A", convenio: "SUS" }], url: null, gerado_em: "x" };
 assert.ok(!htmlRemessa(semLink).includes("Abrir planilha"));
 assert.ok(!htmlRemessa({ ...semLink, url_planilha: 'javascript:alert(1)' }).includes("Abrir planilha"));
@@ -56,7 +56,7 @@ let n0 = chamadas.length;
 r = await tratar(req({ acao: "convidar", email: "novo@x.com", nome: "Maria <b>", papel: "central_guias" }), env); j = await r.json(); assert.equal(r.status, 200); assert.equal(j.tipo, "invite");
 assert.ok(!chamadas.slice(n0).some((c) => c.u.includes("/auth/v1/invite")), "não pode usar o e-mail padrão do Supabase");
 let cv = JSON.parse(chamadas.slice(n0).find((c) => c.u.includes("brevo")).o.body);
-assert.deepEqual(cv.to, [{ email: "novo@x.com" }]); assert.equal(cv.subject, "Seu acesso ao Controle de Guias");
+assert.deepEqual(cv.to, [{ email: "novo@x.com" }]); assert.equal(cv.subject, "Boas-vindas ao Controle de Guias - acesso liberado");
 assert.ok(cv.htmlContent.includes("https://x.github.io/app/#acesso=tok123&amp;tipo=invite") && cv.htmlContent.includes("Definir minha senha") && cv.htmlContent.includes("Controle de Guias (envia e gerencia guias)") && cv.htmlContent.includes("Maria &lt;b&gt;") && !cv.htmlContent.includes("Maria <b>"));
 assert.ok(cv.textContent.includes("https://x.github.io/app/#acesso=tok123&tipo=invite") && cv.textContent.includes("PIN inicial") && !/senha[^\n]*:\s*\S+@/.test(cv.textContent));
 // e-mail já cadastrado: cai para a redefinição de senha
@@ -72,7 +72,7 @@ rotas.acesso_convite_info = { convidado_por: "Rauan", url_sistema: "https://x.gi
 // falhas de configuração viram erro claro (não exceção)
 assert.equal((await enviarPlanilha({ ...env, appsUrl: undefined }, "criar", {})).ok, false);
 assert.match((await enviarEmailRemessa(env, { destinatario: "T", destinatarios: [], enviado_por: "R", itens: [], url: null, gerado_em: "" })).erro, /não tem e-mail/);
-assert.equal(assuntoRemessa({ destinatario: "T", enviado_por: "R", itens: [{ paciente: "A", convenio: "SUS" }], url: null, gerado_em: "" }), "Guia enviada para T");
+assert.equal(assuntoRemessa({ destinatario: "T", enviado_por: "R", itens: [{ paciente: "A", convenio: "SUS" }], url: null, gerado_em: "" }), "Envio de guia - T");
 // payload só em ASCII (acentos escapados) e nova tentativa quando o Apps Script acusa assinatura inválida
 assert.equal(jsonAscii({ n: "João ç" }), '{"n":"Jo\\u00e3o \\u00e7"}'); assert.deepEqual(JSON.parse(jsonAscii({ n: "João ç" })), { n: "João ç" });
 {

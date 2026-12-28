@@ -37,6 +37,7 @@ function moldura(titulo: string, faixa: string, previa: string, miolo: string, r
 }
 
 const corpo = (html: string) => `<tr><td style="padding:28px 36px 8px;${F}font-size:15px;line-height:1.6;color:#1c2b39;">${html}</td></tr>`;
+const assinatura = () => `<tr><td style="padding:20px 36px 6px;${F}font-size:14px;line-height:1.6;color:#1c2b39;">Atenciosamente,<br><b>Controle de Guias</b></td></tr>`;
 const linhaBotao = (b: string) => `<tr><td style="padding:18px 36px 4px;">${b}</td></tr>`;
 
 // ---------- E-mail da REMESSA: "Guias enviadas a <destinatário>" ----------
@@ -46,17 +47,18 @@ export type DadosRemessa = { destinatario: string; enviado_por: string; itens: I
 export function linkPlanilha(d: DadosRemessa): string | null { return https(d.url_planilha); }
 
 export function assuntoRemessa(d: DadosRemessa): string {
-  return d.itens.length === 1 ? `Guia enviada para ${d.destinatario}` : `${d.itens.length} guias enviadas para ${d.destinatario}`;
+  return d.itens.length === 1 ? `Envio de guia - ${d.destinatario}` : `Envio de ${d.itens.length} guias - ${d.destinatario}`;
 }
 
 export function textoRemessa(d: DadosRemessa): string {
   const linhas = d.itens.map((i, n) => `${n + 1}. ${i.paciente ?? "(nome oculto)"} - ${i.convenio}${i.tipo ? ` - ${i.tipo}` : ""}`);
   return [
-    `Olá, ${d.destinatario}.`, "",
-    `${d.enviado_por} enviou ${d.itens.length === 1 ? "a guia" : `${d.itens.length} guias`} dos pacientes abaixo:`, "",
+    `Prezado(a) ${d.destinatario},`, "",
+    `Comunicamos que ${d.enviado_por} encaminhou ${d.itens.length === 1 ? "a guia física do paciente relacionado" : `${d.itens.length} guias físicas dos pacientes relacionados`} abaixo. Solicitamos a conferência no momento do recebimento.`, "",
     ...linhas, "",
-    ...(linkPlanilha(d) ? [`Planilha: ${linkPlanilha(d)}`, ""] : []),
-    `Enviado em ${d.gerado_em}.`, "Mensagem automática; não responda a este e-mail.",
+    ...(linkPlanilha(d) ? [`Planilha de controle: ${linkPlanilha(d)}`, ""] : []),
+    "Atenciosamente,", "Controle de Guias", "",
+    `Enviado em ${d.gerado_em}.`, "Mensagem automática; não responda a este e-mail. Informações de uso exclusivo do atendimento (LGPD).",
   ].join("\n");
 }
 
@@ -66,11 +68,12 @@ export function htmlRemessa(d: DadosRemessa): string {
   const linhas = d.itens.map((i, n) => `<tr>${td(String(n + 1))}${td(i.paciente ?? "—", true)}${td(i.convenio)}${td(i.tipo ?? "")}</tr>`).join("");
   const u = linkPlanilha(d);
   const miolo = corpo(
-    `<p style="margin:0 0 14px;">Olá, <b>${esc(d.destinatario)}</b>.</p>`
-    + `<p style="margin:0 0 18px;"><b>${esc(d.enviado_por)}</b> enviou ${d.itens.length === 1 ? "a guia do paciente abaixo" : `<b>${d.itens.length}</b> guias dos pacientes abaixo`}. Confira ao receber.</p>`
+    `<p style="margin:0 0 14px;">Prezado(a) <b>${esc(d.destinatario)}</b>,</p>`
+    + `<p style="margin:0 0 18px;">Comunicamos que <b>${esc(d.enviado_por)}</b> encaminhou ${d.itens.length === 1 ? "a guia física do paciente relacionado" : `<b>${d.itens.length}</b> guias físicas dos pacientes relacionados`} abaixo. Solicitamos a conferência no momento do recebimento.</p>`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #d3dce5;border-radius:8px;border-collapse:separate;"><tr>${th("#")}${th("Paciente")}${th("Convênio")}${th("Tipo")}</tr>${linhas}</table>`)
-    + (u ? linhaBotao(botao("Abrir planilha", u)) : "");
-  return moldura(assuntoRemessa(d), `Guias enviadas · ${d.itens.length}`, `${d.enviado_por} enviou ${d.itens.length} guia(s) para você`, miolo,
+    + (u ? linhaBotao(botao("Abrir planilha", u)) : "")
+    + assinatura();
+  return moldura(assuntoRemessa(d), `Guias enviadas · ${d.itens.length}`, `${d.enviado_por} encaminhou ${d.itens.length} guia(s) para você`, miolo,
     `Enviado em ${esc(d.gerado_em)} por ${esc(d.enviado_por)}. ${AVISO_LGPD}`);
 }
 
@@ -78,21 +81,22 @@ export function htmlRemessa(d: DadosRemessa): string {
 export type DadosConvite = { nome: string; email: string; perfil: string; convidado_por: string; link: string; url_sistema: string | null; tipo: "invite" | "recovery"; gerado_em: string };
 
 export function assuntoConvite(d: DadosConvite): string {
-  return d.tipo === "invite" ? "Seu acesso ao Controle de Guias" : "Redefinição de senha - Controle de Guias";
+  return d.tipo === "invite" ? "Boas-vindas ao Controle de Guias - acesso liberado" : "Redefinição de senha - Controle de Guias";
 }
 
 export function textoConvite(d: DadosConvite): string {
   const novo = d.tipo === "invite";
   return [
-    `Olá, ${d.nome}.`, "",
-    novo ? `${d.convidado_por} liberou o seu acesso ao sistema Controle de Guias.` : `${d.convidado_por} enviou um novo link para você redefinir a sua senha no Controle de Guias.`, "",
+    `Prezado(a) ${d.nome},`, "",
+    novo ? `Seja bem-vindo(a) ao Controle de Guias. ${d.convidado_por} liberou o seu acesso ao sistema, que registra e acompanha o envio de guias físicas aos setores de destino.` : `${d.convidado_por} enviou um novo link para que você redefina a sua senha de acesso ao Controle de Guias.`, "",
     `Nome: ${d.nome}`, `Perfil: ${d.perfil}`, `E-mail de acesso: ${d.email}`, ...(d.url_sistema ? [`Endereço do sistema: ${d.url_sistema}`] : []), "",
     "Para definir a sua senha, abra o endereço abaixo:", d.link, "",
     "Como acessar:", "1. Abra o link e defina uma senha com pelo menos 8 caracteres.",
     "2. Entre no sistema com o seu e-mail e a senha.",
     ...(novo ? [`3. No primeiro acesso, troque o PIN inicial, que foi informado a você por ${d.convidado_por}. O novo PIN tem 4 números.`] : []), "",
     "O link tem validade limitada e pode ser usado uma única vez. Se vencer, peça um novo ao responsável.",
-    "Não compartilhe a sua senha nem o seu PIN. Se você não esperava este e-mail, ignore-o.", "",
+    "Por segurança, não compartilhe a sua senha nem o seu PIN. Se você não esperava este e-mail, ignore-o.", "",
+    "Atenciosamente,", "Controle de Guias", "",
     `Enviado em ${d.gerado_em}.`, "Mensagem automática; não responda a este e-mail.",
   ].join("\n");
 }
@@ -107,14 +111,15 @@ export function htmlConvite(d: DadosConvite): string {
     ...(novo ? [`No primeiro acesso, troque o <b>PIN inicial</b>, informado a você por ${esc(d.convidado_por)}. O novo PIN tem 4 números.`] : []),
   ].map((p, n) => `<tr><td valign="top" style="${F}font-size:14px;color:#0d3b66;font-weight:700;padding:4px 10px 4px 0;">${n + 1}.</td><td style="${F}font-size:14px;line-height:1.5;color:#1c2b39;padding:4px 0;">${p}</td></tr>`).join("");
   const miolo = corpo(
-    `<p style="margin:0 0 14px;">Olá, <b>${esc(d.nome)}</b>.</p>`
-    + `<p style="margin:0 0 18px;">${novo ? `<b>${esc(d.convidado_por)}</b> liberou o seu acesso ao sistema <b>Controle de Guias</b>.` : `<b>${esc(d.convidado_por)}</b> enviou um novo link para você redefinir a sua senha no <b>Controle de Guias</b>.`} Confira os seus dados de acesso:</p>`
+    `<p style="margin:0 0 14px;">Prezado(a) <b>${esc(d.nome)}</b>,</p>`
+    + `<p style="margin:0 0 18px;">${novo ? `<b>Seja bem-vindo(a) ao Controle de Guias.</b> <b>${esc(d.convidado_por)}</b> liberou o seu acesso ao sistema, que registra e acompanha o envio de guias físicas aos setores de destino.` : `<b>${esc(d.convidado_por)}</b> enviou um novo link para que você redefina a sua senha de acesso ao <b>Controle de Guias</b>.`} Seguem os seus dados de acesso:</p>`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #d3dce5;border-radius:8px;border-collapse:separate;">${dado("Nome", d.nome)}${dado("Perfil", d.perfil)}${dado("E-mail de acesso", d.email)}${d.url_sistema ? dado("Sistema", d.url_sistema) : ""}</table>`
     + `<p style="margin:22px 0 8px;font-weight:600;">Como acessar</p>`
     + `<table role="presentation" cellpadding="0" cellspacing="0" border="0">${passos}</table>`)
     + linhaBotao(botao("Definir minha senha", d.link))
-    + `<tr><td style="padding:14px 36px 4px;${F}font-size:12.5px;line-height:1.55;color:#5c6b79;">Se o botão não abrir, copie e cole este endereço no navegador:<br><span style="word-break:break-all;color:#2e7aa8;">${esc(d.link)}</span></td></tr>`;
-  return moldura(assuntoConvite(d), novo ? "Acesso ao sistema" : "Redefinição de senha", novo ? `${d.convidado_por} liberou o seu acesso` : "Redefina a sua senha",
+    + `<tr><td style="padding:14px 36px 4px;${F}font-size:12.5px;line-height:1.55;color:#5c6b79;">Se o botão não abrir, copie e cole este endereço no navegador:<br><span style="word-break:break-all;color:#2e7aa8;">${esc(d.link)}</span></td></tr>`
+    + assinatura();
+  return moldura(assuntoConvite(d), novo ? "Boas-vindas" : "Redefinição de senha", novo ? `Seja bem-vindo(a): ${d.convidado_por} liberou o seu acesso` : "Redefina a sua senha",
     miolo,
     `O link tem validade limitada e só pode ser usado uma vez; se vencer, peça um novo ao responsável. Não compartilhe a sua senha nem o seu PIN. Se você não esperava este e-mail, ignore-o. Enviado em ${esc(d.gerado_em)}. ${AVISO_LGPD}`);
 }
