@@ -19,25 +19,32 @@
   const dadosEtiqueta = (destinatario, quando, itens) => ({ destinatario, quando: fmtDH(quando),
     itens: itens.map((i) => ({ paciente: i.paciente, convenio: i.convenio, numero: i.numero })) });
 
+  const papelAtual = () => (window.CG.estado.perfil || {}).papel;
+  const podeExcluir = () => papelAtual() === 'central_guias';          // só o Controle de Guias exclui guias
+  const podeGerir = () => ['central_guias', 'admin'].includes(papelAtual());   // destinatários e convênios: gerenciar
+
   /* ================= ABA Enviar guias ================= */
   const envio = (() => {
-    let itens = [], destinos = [], convs = [], hist = [], ultimoConv = '', ultimoDest = '';
+    let itens = [], destinos = [], convs = [], hist = [], ultimoConv = '', ultimoDest = '', ultimoTipo = 'Consulta', ultima = null;
     const raiz = () => $('#aba-enviar');
 
     function montar() {
       raiz().innerHTML = `<div class="card" id="en-card"><h2 data-ico="encaminhar">Enviar guias</h2>
-        <p class="dica">1) Escolha quem vai receber. 2) Adicione os pacientes, um por um, com o convênio de cada um. 3) Clique em <b>Enviar</b>: o e-mail sai na hora, a planilha é preenchida e as etiquetas abrem para imprimir.</p>
+        <p class="dica">1) Escolha quem vai receber. 2) Adicione os pacientes, um por um, com o convênio de cada um. 3) Clique em <b>Enviar</b>: o e-mail sai na hora, a planilha é preenchida (aba Consultas ou Quimioterapia, conforme o tipo de cada guia). As etiquetas só são impressas se você marcar a opção abaixo, ou depois, pelo botão <b>Imprimir etiquetas</b>.</p>
         <div id="en-sem-dest" class="msg av" hidden>Nenhum destinatário cadastrado. <button class="btn mini sec fixo" type="button" id="en-ir-dest">Cadastrar destinatário</button></div>
         <label>Destinatário (quem recebe as guias)<select id="en-dest"><option value="">Carregando…</option></select></label>
         <p class="dica" id="en-dest-info"></p>
         <form id="en-add" class="linha" autocomplete="off" novalidate>
           <label>Paciente <small>(somente o nome)</small><input id="en-nome" maxlength="120" required autofocus></label>
           <label>Convênio<select id="en-conv" required><option value="">Carregando…</option></select></label>
+          <label>Tipo da guia<select id="en-tipo"><option value="Consulta">Consulta</option><option value="Quimioterapia">Quimioterapia</option></select></label>
           <button class="btn sec fixo" type="submit" data-ico="mais">Adicionar</button>
         </form>
         <div id="en-lista"></div>
         <p class="msg er" id="en-erro" role="alert" hidden></p>
         <p class="msg" id="en-resultado" role="status" hidden></p>
+        <div class="linha" id="en-pos" hidden><button class="btn sec fixo" id="en-imprimir" type="button" data-ico="imprimir">Imprimir etiquetas desta remessa</button></div>
+        <label class="marca"><input type="checkbox" id="en-etq"> Imprimir as etiquetas ao enviar</label>
         <div class="linha"><button class="btn fixo" id="en-enviar" type="button" data-ico="encaminhar" disabled>Enviar</button><button class="btn sec fixo" id="en-limpar" type="button" disabled>Limpar lista</button></div></div>
         <div class="card"><h2 data-ico="relogio">Últimas remessas</h2><div id="en-hist"></div></div>`;
       $('#en-ir-dest').onclick = () => window.CG.irPara('destinatarios');
@@ -45,6 +52,12 @@
       $('#en-conv').onchange = () => { ultimoConv = $('#en-conv').value; };
       $('#en-add').addEventListener('submit', (ev) => { ev.preventDefault(); adicionar(); });
       $('#en-enviar').onclick = enviar;
+      $('#en-tipo').onchange = () => { ultimoTipo = $('#en-tipo').value; };
+      $('#en-imprimir').onclick = () => {
+        if (!ultima) return;
+        const j = janelaEtiquetas(); if (!j) { toast('O navegador bloqueou a janela. Permita pop-ups deste site.', true); return; }
+        j.enviar(dadosEtiqueta(ultima.destinatario, ultima.enviado_em, ultima.itens));
+      };
       $('#en-limpar').onclick = () => { itens = []; renderLista(); atualizar(); };
       $('#en-lista').onclick = (ev) => { const b = ev.target.closest('[data-rm]'); if (!b) return; itens.splice(Number(b.dataset.rm), 1); renderLista(); atualizar(); };
       $('#en-hist').onclick = histClique;
@@ -59,13 +72,13 @@
       if (nome.length < 2) { er.textContent = 'Informe o nome do paciente.'; er.hidden = false; return; }
       if (!conv) { er.textContent = 'Escolha o convênio deste paciente.'; er.hidden = false; return; }
       if (itens.length >= 60) { er.textContent = 'Máximo de 60 pacientes por remessa.'; er.hidden = false; return; }
-      itens.push({ nome, convenio_id: conv.id, convenio_nome: conv.nome });
+      itens.push({ nome, convenio_id: conv.id, convenio_nome: conv.nome, tipo: $('#en-tipo').value });
       $('#en-nome').value = ''; $('#en-nome').focus(); renderLista(); atualizar();
     }
 
     function renderLista() {
       $('#en-lista').innerHTML = itens.length
-        ? `<div class="tabela-wrap"><table><thead><tr><th>#</th><th>Paciente</th><th>Convênio</th><th></th></tr></thead><tbody>${itens.map((i, n) => `<tr><td>${n + 1}</td><td><b>${esc(i.nome)}</b></td><td>${esc(i.convenio_nome)}</td>
+        ? `<div class="tabela-wrap"><table><thead><tr><th>#</th><th>Paciente</th><th>Convênio</th><th>Tipo</th><th></th></tr></thead><tbody>${itens.map((i, n) => `<tr><td>${n + 1}</td><td><b>${esc(i.nome)}</b></td><td>${esc(i.convenio_nome)}</td><td>${esc(i.tipo)}</td>
           <td><button class="btn mini sec perigo-txt" type="button" data-rm="${n}" data-ico="lixeira" aria-label="Remover ${esc(i.nome)}">Remover</button></td></tr>`).join('')}</tbody></table></div>`
         : '<div class="vazio"><span data-ico="pessoas"></span><p>Nenhum paciente na lista. Adicione o primeiro acima.</p></div>';
       if (window.aplicarIcones) window.aplicarIcones($('#en-lista'));
@@ -81,11 +94,13 @@
     async function enviar() {
       const d = destAtual(); if (!d || !itens.length) return;
       const er = $('#en-erro'), res = $('#en-resultado'), b = $('#en-enviar'); er.hidden = true; res.hidden = true; b.disabled = true;
-      const jan = janelaEtiquetas();                       // abre já (dentro do clique), senão o navegador bloqueia a janela
-      if (!jan) toast('O navegador bloqueou a janela das etiquetas. Permita pop-ups deste site ou use "Reimprimir etiquetas" abaixo.', true);
+      $('#en-pos').hidden = true; ultima = null;
+      const jan = $('#en-etq').checked ? janelaEtiquetas() : null;   // só se marcado; abre já (dentro do clique), senão o navegador bloqueia a janela
+      if ($('#en-etq').checked && !jan) toast('O navegador bloqueou a janela das etiquetas. Permita pop-ups deste site ou use "Imprimir etiquetas" depois do envio.', true);
       try {
-        const r = await acao('remessa_enviar', { p_destinatario_id: d.id, p_itens: itens.map((i) => ({ nome: i.nome, convenio_id: i.convenio_id })), p_pin: null });
-        if (jan) jan.enviar(dadosEtiqueta(r.remessa.destinatario, r.remessa.enviado_em, r.itens));
+        const r = await acao('remessa_enviar', { p_destinatario_id: d.id, p_itens: itens.map((i) => ({ nome: i.nome, convenio_id: i.convenio_id, tipo: i.tipo })), p_pin: null });
+        ultima = { destinatario: r.remessa.destinatario, enviado_em: r.remessa.enviado_em, itens: r.itens };
+        if (jan) jan.enviar(dadosEtiqueta(ultima.destinatario, ultima.enviado_em, ultima.itens)); else $('#en-pos').hidden = false;
         const n = r.itens.length; itens = []; renderLista(); atualizar();
         res.className = 'msg av'; res.textContent = `${n} guia(s) registrada(s) para ${d.nome}. ${jan ? 'Etiquetas abertas para impressão. ' : ''}Enviando e-mail e planilha…`; res.hidden = false;
         histCarregar();
@@ -101,8 +116,8 @@
         hist = await rpc('remessas_recentes', { p_limite: 10 });
         el.innerHTML = hist.length ? hist.map((r) => `<details class="lote"><summary><b>${esc(r.destinatario)}</b> · ${r.itens.length} guia(s) · ${fmtDH(r.enviado_em)} · por ${esc(r.enviado_por)}</summary>
           <div class="linha"><button class="btn mini sec fixo" type="button" data-reimp="${r.id}" data-ico="imprimir">Reimprimir etiquetas</button></div>
-          <div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Convênio</th><th>Guia</th><th></th></tr></thead><tbody>${r.itens.map((i) => `<tr><td><b>${esc(i.paciente)}</b></td><td>${esc(i.convenio)}</td><td>${esc(i.numero)}</td>
-          <td><button class="btn mini sec perigo-txt" type="button" data-ex="${i.guide_id}" data-rem="${r.id}" data-ico="lixeira" aria-label="Excluir guia ${esc(i.numero)}">Excluir</button></td></tr>`).join('') || '<tr><td colspan="4" class="vazio">Guias desta remessa foram excluídas.</td></tr>'}</tbody></table></div></details>`).join('')
+          <div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Convênio</th><th>Tipo</th><th>Guia</th>${podeExcluir() ? '<th></th>' : ''}</tr></thead><tbody>${r.itens.map((i) => `<tr><td><b>${esc(i.paciente)}</b></td><td>${esc(i.convenio)}</td><td>${esc(i.tipo || '')}</td><td>${esc(i.numero)}</td>
+          ${podeExcluir() ? `<td><button class="btn mini sec perigo-txt" type="button" data-ex="${i.guide_id}" data-rem="${r.id}" data-ico="lixeira" aria-label="Excluir guia ${esc(i.numero)}">Excluir</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="5" class="vazio">Guias desta remessa foram excluídas.</td></tr>'}</tbody></table></div></details>`).join('')
           : '<div class="vazio"><span data-ico="arquivo"></span><p>Nenhuma remessa enviada ainda.</p></div>';
         if (window.aplicarIcones) window.aplicarIcones(el);
       } catch (e) { el.innerHTML = `<p class="msg er">${esc(e.message)}</p>`; }
@@ -145,13 +160,13 @@
       if (!el.innerHTML) el.innerHTML = '<div class="card"><div class="esqueleto" aria-busy="true"></div></div>';
       try {
         const l = await rpc('destinatarios_listar', { p_somente_ativos: false });
-        el.innerHTML = `<div class="card"><div class="linha"><h2 class="fixo" data-ico="pessoas">Destinatários</h2><button class="btn fixo" id="ds-novo" data-ico="mais">Novo destinatário</button></div>
+        el.innerHTML = `<div class="card"><div class="linha"><h2 class="fixo" data-ico="pessoas">Destinatários</h2>${podeGerir() ? '<button class="btn fixo" id="ds-novo" data-ico="mais">Novo destinatário</button>' : ''}</div>
           <p class="dica">Quem recebe as guias que você envia. O e-mail cadastrado aqui recebe, na hora do envio, a lista de pacientes e convênios. Destinatário que já recebeu remessas não pode ser excluído: desative-o.</p>
-          ${l.length ? `<div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th>Remessas</th><th></th></tr></thead><tbody>${l.map((d) => `<tr><td><b>${esc(d.nome)}</b></td><td>${esc(d.email)}</td><td>${d.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td>${d.remessas}</td>
-            <td class="acoes-linha"><button class="btn mini sec" data-ed="${d.id}" data-ico="editar">Editar</button><button class="btn mini sec" data-at="${d.id}">${d.ativo ? 'Desativar' : 'Ativar'}</button><button class="btn mini sec perigo-txt" data-ex="${d.id}" data-ico="lixeira">Excluir</button></td></tr>`).join('')}</tbody></table></div>`
+          ${l.length ? `<div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th>Remessas</th>${podeGerir() ? '<th></th>' : ''}</tr></thead><tbody>${l.map((d) => `<tr><td><b>${esc(d.nome)}</b></td><td>${esc(d.email)}</td><td>${d.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td>${d.remessas}</td>
+            ${podeGerir() ? `<td class="acoes-linha"><button class="btn mini sec" data-ed="${d.id}" data-ico="editar">Editar</button><button class="btn mini sec" data-at="${d.id}">${d.ativo ? 'Desativar' : 'Ativar'}</button><button class="btn mini sec perigo-txt" data-ex="${d.id}" data-ico="lixeira">Excluir</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
             : '<div class="vazio"><span data-ico="pessoas"></span><p>Nenhum destinatário cadastrado. Cadastre o primeiro para poder enviar guias.</p></div>'}</div>`;
         const por = (id) => l.find((d) => d.id === Number(id));
-        $('#ds-novo').onclick = () => formulario(null);
+        if ($('#ds-novo')) $('#ds-novo').onclick = () => formulario(null);
         el.onclick = async (ev) => {
           const b = ev.target.closest('button'); if (!b || b.id === 'ds-novo') return;
           try {
@@ -186,7 +201,7 @@
           <label>Destinatário<select id="gv-dest"><option value="">Todos</option>${dests.map((d) => `<option value="${d.id}">${esc(d.nome)}</option>`).join('')}</select></label>
           <button class="btn fixo" type="submit" data-ico="busca">Buscar</button><button class="btn sec fixo" type="button" id="gv-limpar">Limpar</button></form></div>
         <div class="card"><div class="linha"><b id="gv-total" class="fixo"></b>${abrirPl}<button class="btn sec mini fixo" id="gv-xlsx" data-ico="planilha">Exportar XLSX</button><button class="btn sec mini fixo" id="gv-csv" data-ico="baixar">CSV</button></div>
-        <div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Convênio</th><th>Destinatário</th><th>Enviada em</th><th>Enviada por</th><th>Guia</th><th></th></tr></thead><tbody id="gv-corpo"></tbody></table></div></div>`;
+        <div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Convênio</th><th>Tipo</th><th>Destinatário</th><th>Enviada em</th><th>Enviada por</th><th>Guia</th>${podeExcluir() ? '<th></th>' : ''}</tr></thead><tbody id="gv-corpo"></tbody></table></div></div>`;
       $('#gv-form').addEventListener('submit', (ev) => { ev.preventDefault(); buscar(); });
       $('#gv-limpar').onclick = () => { $('#gv-form').reset(); buscar(); };
       const exp = (f) => { if (dados) window.CG.baixarTabela('guias-enviadas', ['Paciente', 'Convênio', 'Destinatário', 'Enviada em', 'Enviada por', 'Guia'], dados.itens.map((g) => [g.paciente, g.convenio, g.destinatario || '', fmtDH(g.enviado_em), g.enviado_por || '', g.numero]), f); };
@@ -197,9 +212,9 @@
       try {
         dados = await rpc('guias_enviadas', { p_filtros: { q: $('#gv-q').value.trim(), convenio_id: $('#gv-conv').value, destinatario_id: $('#gv-dest').value } });
         $('#gv-total').textContent = `${dados.total} guia(s)${dados.total > dados.itens.length ? ` (mostrando ${dados.itens.length})` : ''}`;
-        $('#gv-corpo').innerHTML = dados.itens.length ? dados.itens.map((g) => `<tr><td><b>${esc(g.paciente)}</b></td><td>${esc(g.convenio)}</td><td>${esc(g.destinatario || '—')}</td><td>${fmtDH(g.enviado_em)}</td><td>${esc(g.enviado_por || '—')}</td><td>${esc(g.numero)}</td>
-          <td><button class="btn mini sec perigo-txt" type="button" data-ex="${g.id}" data-ico="lixeira" aria-label="Excluir guia ${esc(g.numero)}">Excluir</button></td></tr>`).join('')
-          : '<tr><td colspan="7" class="vazio">Nenhuma guia com esses filtros.</td></tr>';
+        $('#gv-corpo').innerHTML = dados.itens.length ? dados.itens.map((g) => `<tr><td><b>${esc(g.paciente)}</b></td><td>${esc(g.convenio)}</td><td>${esc(g.tipo || '')}</td><td>${esc(g.destinatario || '—')}</td><td>${fmtDH(g.enviado_em)}</td><td>${esc(g.enviado_por || '—')}</td><td>${esc(g.numero)}</td>
+          ${podeExcluir() ? `<td><button class="btn mini sec perigo-txt" type="button" data-ex="${g.id}" data-ico="lixeira" aria-label="Excluir guia ${esc(g.numero)}">Excluir</button></td>` : ''}</tr>`).join('')
+          : '<tr><td colspan="8" class="vazio">Nenhuma guia com esses filtros.</td></tr>';
         if (window.aplicarIcones) window.aplicarIcones($('#gv-corpo'));
       } catch (e) { toast(e.message, true); }
     }

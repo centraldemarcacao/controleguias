@@ -40,7 +40,7 @@ const corpo = (html: string) => `<tr><td style="padding:28px 36px 8px;${F}font-s
 const linhaBotao = (b: string) => `<tr><td style="padding:18px 36px 4px;">${b}</td></tr>`;
 
 // ---------- E-mail da REMESSA: "Guias enviadas a <destinatário>" ----------
-export type ItemRemessa = { paciente: string | null; convenio: string };
+export type ItemRemessa = { paciente: string | null; convenio: string; tipo?: string };
 export type DadosRemessa = { destinatario: string; enviado_por: string; itens: ItemRemessa[]; url: string | null; url_planilha?: string | null; gerado_em: string };
 
 export function linkPlanilha(d: DadosRemessa): string | null { return https(d.url_planilha); }
@@ -50,7 +50,7 @@ export function assuntoRemessa(d: DadosRemessa): string {
 }
 
 export function textoRemessa(d: DadosRemessa): string {
-  const linhas = d.itens.map((i, n) => `${n + 1}. ${i.paciente ?? "(nome oculto)"} - ${i.convenio}`);
+  const linhas = d.itens.map((i, n) => `${n + 1}. ${i.paciente ?? "(nome oculto)"} - ${i.convenio}${i.tipo ? ` - ${i.tipo}` : ""}`);
   return [
     `Olá, ${d.destinatario}.`, "",
     `${d.enviado_por} enviou ${d.itens.length === 1 ? "a guia" : `${d.itens.length} guias`} dos pacientes abaixo:`, "",
@@ -63,12 +63,12 @@ export function textoRemessa(d: DadosRemessa): string {
 export function htmlRemessa(d: DadosRemessa): string {
   const th = (t: string) => `<th align="left" style="${F}font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:#5c6b79;padding:8px 10px;border-bottom:2px solid #d3dce5;">${t}</th>`;
   const td = (t: string, b = false) => `<td style="${F}font-size:14px;color:#1c2b39;padding:9px 10px;border-bottom:1px solid #e6ecf2;${b ? "font-weight:600;" : ""}">${esc(t)}</td>`;
-  const linhas = d.itens.map((i, n) => `<tr>${td(String(n + 1))}${td(i.paciente ?? "—", true)}${td(i.convenio)}</tr>`).join("");
+  const linhas = d.itens.map((i, n) => `<tr>${td(String(n + 1))}${td(i.paciente ?? "—", true)}${td(i.convenio)}${td(i.tipo ?? "")}</tr>`).join("");
   const u = linkPlanilha(d);
   const miolo = corpo(
     `<p style="margin:0 0 14px;">Olá, <b>${esc(d.destinatario)}</b>.</p>`
     + `<p style="margin:0 0 18px;"><b>${esc(d.enviado_por)}</b> enviou ${d.itens.length === 1 ? "a guia do paciente abaixo" : `<b>${d.itens.length}</b> guias dos pacientes abaixo`}. Confira ao receber.</p>`
-    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #d3dce5;border-radius:8px;border-collapse:separate;"><tr>${th("#")}${th("Paciente")}${th("Convênio")}</tr>${linhas}</table>`)
+    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #d3dce5;border-radius:8px;border-collapse:separate;"><tr>${th("#")}${th("Paciente")}${th("Convênio")}${th("Tipo")}</tr>${linhas}</table>`)
     + (u ? linhaBotao(botao("Abrir planilha", u)) : "");
   return moldura(assuntoRemessa(d), `Guias enviadas · ${d.itens.length}`, `${d.enviado_por} enviou ${d.itens.length} guia(s) para você`, miolo,
     `Enviado em ${esc(d.gerado_em)} por ${esc(d.enviado_por)}. ${AVISO_LGPD}`);

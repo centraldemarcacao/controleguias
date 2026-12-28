@@ -136,11 +136,15 @@ with sync_playwright() as pw:
         page.fill("#en-nome", nome); page.select_option("#en-conv", label=conv); page.press("#en-nome", "Enter"); page.wait_for_timeout(150)
     assert page.locator("#en-lista tbody tr").count() == 3 and "Enviar 3 guia(s) para Thalita E2E" in page.inner_text("#en-enviar")
     page.locator("#en-lista tr:has-text('Tadeu Silva') [data-rm]").click(); assert page.locator("#en-lista tbody tr").count() == 2
-    page.fill("#en-nome", "Tadeu Silva"); page.select_option("#en-conv", label="Particular"); page.click("#en-add button[type=submit]")
+    page.fill("#en-nome", "Tadeu Silva"); page.select_option("#en-conv", label="Particular"); page.select_option("#en-tipo", label="Quimioterapia"); page.click("#en-add button[type=submit]")
     assert page.locator("#en-lista tbody tr").count() == 3
     page.screenshot(path=str(OUT / "01-enviar-lista.png")); ok("lista da remessa: adiciona um a um, cada paciente com o seu convênio; remove item")
+    assert not page.locator("#en-etq").is_checked(), "etiquetas devem vir desmarcadas por padrão"
+    n_abas = len(ctx.pages); page.click("#en-enviar"); page.locator("#en-pos:not([hidden])").wait_for(timeout=15000)
+    assert len(ctx.pages) == n_abas, "o envio não pode abrir as etiquetas sozinho"
+    assert psql("select count(*) from guides where guide_type='treatment'") == "1" and psql("select count(*) from guides where guide_type='consultation'") == "2"
     with ctx.expect_page() as pop:
-        page.click("#en-enviar")
+        page.click("#en-imprimir")
     et = pop.value; et.on("pageerror", lambda e: problemas.append(f"pageerror etiquetas: {e}"))
     et.locator(".etq").first.wait_for(timeout=10000)
     assert et.locator(".etq").count() == 3 and et.locator(".folha").count() == 1, "as 3 etiquetas devem caber numa única folha"
@@ -159,7 +163,8 @@ with sync_playwright() as pw:
     assert log.index('"email_remessa"') < log.index('"planilha_lote"'), "o e-mail deve sair antes da planilha"
     assert psql("select count(*) from sync_fila where status='enviado'") == "4" and psql("select count(*) from sync_fila where status<>'enviado'") == "0"
     assert page.locator("#en-lista tbody tr").count() == 0 and page.locator("#en-enviar").is_disabled(), "lista deve esvaziar após o envio"
-    ok("Enviar: e-mail ao destinatário, planilha em lote, etiquetas numa folha só com o destinatário, lista esvaziada")
+    assert '"tipo": "Quimioterapia"' in open("/tmp/e2e_sync.log").read() or '"tipo":"Quimioterapia"' in open("/tmp/e2e_sync.log").read(), "planilha deve receber o tipo"
+    ok("Enviar: e-mail ao destinatário, planilha em lote (com tipo), etiquetas só sob pedido, numa folha só com o destinatário, lista esvaziada")
     page.locator("#en-hist details summary").first.click()
     with ctx.expect_page() as pop2:
         page.click("#en-hist [data-reimp]")
@@ -200,7 +205,14 @@ with sync_playwright() as pw:
 
     # ---------- 4. Outros perfis ----------
     login(page, "gestor"); assert page.locator("#nav [data-aba=acessos]").count() == 0 and page.locator("#nav [data-aba=enviar]").count() == 0
-    assert page.locator("#aba-guias").is_visible() and "Carolina Silvestre" in page.inner_text("#aba-guias"); ok("Gestor consulta as guias enviadas, sem Enviar nem Acessos"); sair(page)
+    assert page.locator("#aba-guias").is_visible() and "Carolina Silvestre" in page.inner_text("#aba-guias"); assert page.locator("#nav [data-aba=convenios]").count() == 0 and page.locator("#nav [data-aba=sync]").count() == 0, "gestor não gerencia convênios nem sincronização"
+    assert page.locator("#gv-corpo [data-ex]").count() == 0 and "Quimioterapia" in page.inner_text("#aba-guias") or "Consulta" in page.inner_text("#aba-guias")
+    assert page.locator("#gv-corpo [data-ex]").count() == 0, "gestor não exclui guias"
+    aba(page, "destinatarios"); page.wait_for_timeout(500); assert page.locator("#ds-novo").count() == 0, "gestor não cadastra destinatários"
+    ok("Gestor só consulta: sem Enviar, Acessos, Convênios, Sincronização, exclusão e cadastro de destinatários"); sair(page)
+    login(page, "admin"); nomes_adm = [page.locator("#nav button").nth(i).inner_text().strip() for i in range(page.locator("#nav button").count())]
+    assert nomes_adm == ["Guias enviadas", "Destinatários", "Convênios", "Sincronização"], nomes_adm
+    assert page.locator("#gv-corpo [data-ex]").count() == 0; ok("Administrador: consulta + cadastros e sincronização, sem envio nem exclusão"); sair(page)
     login(page, "recepcao"); page.wait_for_timeout(500)
     assert page.locator("#nav button").count() == 0 or page.locator("#sem-acesso").is_visible(); ok("Recepção não vê telas de envio (mensagem de perfil sem acesso)")
 

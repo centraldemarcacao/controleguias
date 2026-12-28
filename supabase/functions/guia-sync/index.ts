@@ -19,7 +19,7 @@ export async function hmacHex(segredo: string, texto: string): Promise<string> {
   return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const PERFIS: Record<string, string> = { central_guias: "Central de Guias (envia guias)", gestor: "Gestor (consulta)", admin: "Administrador (consulta)", recepcao: "Recepção", quimio: "Quimioterapia / Tratamento" };
+const PERFIS: Record<string, string> = { central_guias: "Controle de Guias (envia e gerencia guias)", gestor: "Gestor (consulta)", admin: "Administrador (consulta e cadastros)", recepcao: "Recepção", quimio: "Quimioterapia / Tratamento" };
 function agoraBR(): string {
   return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Fortaleza", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date()).replace(",", "");
 }
@@ -35,16 +35,28 @@ async function rpc(env: Env, nome: string, args: unknown, chave: string, jwt?: s
   return { ok: r.ok, status: r.status, json: j };
 }
 
-export async function enviarPlanilha(env: Env, op: "criar" | "criar_lote" | "excluir", dados: unknown, agora = Date.now()): Promise<{ ok: boolean; erro?: string }> {
-  if (!env.appsUrl || !env.sheetsSecret) return { ok: false, erro: "Planilha não configurada (APPS_SCRIPT_URL / SHEETS_HMAC_SECRET)." };
-  const ts = String(Math.floor(agora / 1000)), nonce = crypto.randomUUID(), payload = JSON.stringify(dados);
-  const sig = await hmacHex(env.sheetsSecret, `${ts}.${nonce}.${op}.${payload}`);
+// JSON só com caracteres ASCII (acentos viram \uXXXX): a assinatura é calculada sobre os mesmos bytes nos dois lados,
+// sem depender de como o Apps Script converte texto para bytes.
+export const jsonAscii = (v: unknown): string => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+
+async function enviarPlanilhaUma(env: Env, op: string, payload: string, agora: number): Promise<{ ok: boolean; erro?: string }> {
+  const ts = String(Math.floor(agora / 1000)), nonce = crypto.randomUUID();
+  const sig = await hmacHex(env.sheetsSecret!, `${ts}.${nonce}.${op}.${payload}`);
   try {
-    const r = await fetch(env.appsUrl, { method: "POST", redirect: "follow", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ts, nonce, op, payload, sig }) });
+    const r = await fetch(env.appsUrl!, { method: "POST", redirect: "follow", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ts, nonce, op, payload, sig }) });
     const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch { /* html de erro */ }
     if (j?.ok) return { ok: true };
     return { ok: false, erro: j?.erro ? String(j.erro).slice(0, 200) : `Apps Script respondeu HTTP ${r.status}.` };
   } catch (e) { return { ok: false, erro: `Rede: ${String(e).slice(0, 160)}` }; }
+}
+
+export async function enviarPlanilha(env: Env, op: "criar" | "criar_lote" | "excluir", dados: unknown, agora = Date.now()): Promise<{ ok: boolean; erro?: string }> {
+  if (!env.appsUrl || !env.sheetsSecret) return { ok: false, erro: "Planilha não configurada (APPS_SCRIPT_URL / SHEETS_HMAC_SECRET)." };
+  const payload = jsonAscii(dados);
+  let r = await enviarPlanilhaUma(env, op, payload, agora);
+  // Falha passageira de assinatura/relógio: uma nova tentativa com data, código e assinatura novos (a operação é idempotente).
+  if (!r.ok && /Assinatura inv|fora da janela|repetida/i.test(r.erro ?? "")) r = await enviarPlanilhaUma(env, op, payload, Date.now());
+  return r;
 }
 
 async function enviarBrevo(env: Env, para: string[], assunto: string, html: string, texto: string, semDest: string): Promise<{ ok: boolean; erro?: string }> {

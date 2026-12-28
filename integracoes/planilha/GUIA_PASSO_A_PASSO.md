@@ -49,7 +49,7 @@ Painel do projeto → **Edge Functions → Secrets → Add new secret**. Cadastr
    Envios antigos com erro: **Sincronização → Reprocessar os com erro** (depois de configurar os passos 1–3).
 
 ### 5. Acessos de outras pessoas (opcional)
-Aba **Acessos** (só você): "Liberar novo acesso" envia o convite por e-mail e grava perfil e PIN. Só os perfis *Central de Guias*, *Gestor* e *Administrador* têm telas; a Recepção e a Quimioterapia deixaram de usar o sistema.
+Aba **Acessos** (só você): "Liberar novo acesso" envia o convite por e-mail e grava perfil e PIN. Só os perfis *Controle de Guias*, *Gestor* e *Administrador* têm telas; a Recepção e a Quimioterapia deixaram de usar o sistema.
 
 ### 6. Opcional
 - Workflow **Atualizar banco** do GitHub: cadastre o segredo `SUPABASE_DB_URL` (Settings → Secrets → Actions) com a connection string do Supabase. Só você digita; não envie no chat.

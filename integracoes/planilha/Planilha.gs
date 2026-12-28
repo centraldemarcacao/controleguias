@@ -5,10 +5,10 @@
  * (A URL fica secreta e toda chamada exige assinatura HMAC-SHA256 + data/hora + nonce.)
  *
  * Propriedades do script: SHEETS_HMAC_SECRET (mesmo valor do segredo da Edge Function guia-sync).
- * A aba "Guias" é criada sozinha: cada guia enviada vira uma linha (chave = coluna "Vínculo");
+ * As abas "Consultas" e "Quimioterapia" são criadas sozinhas (a antiga "Guias" é renomeada para "Consultas"): cada guia enviada vira uma linha na aba do seu tipo (chave = coluna "Vínculo");
  * a exclusão da guia no sistema remove a linha. Uma remessa inteira chega numa única chamada (criar_lote).
  */
-var ABA_GUIAS = 'Guias';
+var ABA_CONSULTA = 'Consultas', ABA_QUIMIO = 'Quimioterapia', ABA_ANTIGA = 'Guias';   // a aba antiga "Guias" vira "Consultas" sozinha
 var COLUNAS = ['Vínculo', 'Data/hora', 'Paciente', 'Convênio', 'Destinatário', 'Enviado por', 'Guia', 'Remessa'];
 var JANELA_S = 300;
 
@@ -38,10 +38,13 @@ function doPost(e) {
   }
 }
 
-function aba() {
+function abaNome(tipo) { return tipo === 'Quimioterapia' ? ABA_QUIMIO : ABA_CONSULTA; }
+
+function aba(nome) {
   var ss = SpreadsheetApp.getActive();
-  var sh = ss.getSheetByName(ABA_GUIAS);
-  if (!sh) sh = ss.insertSheet(ABA_GUIAS);
+  var sh = ss.getSheetByName(nome);
+  if (!sh && nome === ABA_CONSULTA) { var antiga = ss.getSheetByName(ABA_ANTIGA); if (antiga) { antiga.setName(ABA_CONSULTA); sh = antiga; } }
+  if (!sh) sh = ss.insertSheet(nome);
   var cab = sh.getRange(1, 1, 1, COLUNAS.length);
   if (String(cab.getValues()[0]) !== String(COLUNAS)) {   // aba nova (ou cabeçalho antigo): grava o cabeçalho
     cab.setValues([COLUNAS]).setFontWeight('bold').setBackground('#0d3b66').setFontColor('#ffffff');
@@ -60,31 +63,43 @@ function achar(sh, syncId) {
 
 function linhaDe(d) { return [d.sync_id, d.criada_em, d.paciente, d.convenio, d.destinatario || '', d.enviado_por || '', d.numero, d.remessa || '']; }
 
+// Grava (ou atualiza) uma linha na aba do tipo da guia; se ela estiver na outra aba, move.
+function gravar(d) {
+  var alvo = aba(abaNome(d.tipo)), outra = aba(alvo.getName() === ABA_QUIMIO ? ABA_CONSULTA : ABA_QUIMIO);
+  var antiga = achar(outra, d.sync_id); if (antiga > 0) outra.deleteRow(antiga);
+  var linha = achar(alvo, d.sync_id), v = linhaDe(d);
+  if (linha < 0) return v; else alvo.getRange(linha, 1, 1, COLUNAS.length).setValues([v]);   // idempotente
+  return null;
+}
+
 function criar(d) {
   if (!d || !/^[0-9a-f-]{36}$/.test(String(d.sync_id))) return { ok: false, erro: 'Vínculo inválido.' };
-  var sh = aba(), linha = achar(sh, d.sync_id), v = linhaDe(d);
-  if (linha < 0) sh.appendRow(v); else sh.getRange(linha, 1, 1, COLUNAS.length).setValues([v]);   // idempotente
+  var nova = gravar(d);
+  if (nova) aba(abaNome(d.tipo)).appendRow(nova);
   return { ok: true };
 }
 
-// Remessa: todas as linhas de uma vez (rápido); as que já existem são atualizadas, as novas entram no fim.
+// Remessa: todas as linhas de uma vez; as que já existem são atualizadas, as novas entram no fim da aba do seu tipo.
 function criarLote(d) {
   if (!d || !d.linhas || !d.linhas.length || d.linhas.length > 100) return { ok: false, erro: 'Lote inválido.' };
-  var sh = aba(), novas = [];
+  var novas = {};
+  novas[ABA_CONSULTA] = []; novas[ABA_QUIMIO] = [];
   for (var i = 0; i < d.linhas.length; i++) {
     var x = d.linhas[i];
     if (!/^[0-9a-f-]{36}$/.test(String(x.sync_id))) return { ok: false, erro: 'Vínculo inválido no lote.' };
-    var linha = achar(sh, x.sync_id);
-    if (linha < 0) novas.push(linhaDe(x)); else sh.getRange(linha, 1, 1, COLUNAS.length).setValues([linhaDe(x)]);
+    var nova = gravar(x);
+    if (nova) novas[abaNome(x.tipo)].push(nova);
   }
-  if (novas.length) sh.getRange(sh.getLastRow() + 1, 1, novas.length, COLUNAS.length).setValues(novas);
+  [ABA_CONSULTA, ABA_QUIMIO].forEach(function (nome) {
+    var l = novas[nome]; if (!l.length) return;
+    var sh = aba(nome); sh.getRange(sh.getLastRow() + 1, 1, l.length, COLUNAS.length).setValues(l);
+  });
   return { ok: true, linhas: d.linhas.length };
 }
 
 function excluir(d) {
   if (!d || !/^[0-9a-f-]{36}$/.test(String(d.sync_id))) return { ok: false, erro: 'Vínculo inválido.' };
-  var sh = aba(), linha = achar(sh, d.sync_id);
-  if (linha > 0) sh.deleteRow(linha);                                                                     // já removida = sucesso
+  [ABA_CONSULTA, ABA_QUIMIO].forEach(function (nome) { var sh = aba(nome), linha = achar(sh, d.sync_id); if (linha > 0) sh.deleteRow(linha); });   // já removida = sucesso
   return { ok: true };
 }
 

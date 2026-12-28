@@ -1,6 +1,6 @@
 // node --experimental-strip-types supabase/functions/guia-sync/teste.mjs
 import assert from "node:assert/strict";
-import { tratar, enviarPlanilha, enviarEmailRemessa, hmacHex } from "./index.ts";
+import { tratar, enviarPlanilha, enviarEmailRemessa, hmacHex, jsonAscii } from "./index.ts";
 import { htmlRemessa, textoRemessa, assuntoRemessa, htmlConvite, textoConvite, assuntoConvite } from "./email.ts";
 const env = { url: "http://db", anon: "anon", service: "svc", appsUrl: "http://apps", sheetsSecret: "s".repeat(32), brevo: "k", from: "a@b.com" };
 const chamadas = [];
@@ -57,7 +57,7 @@ r = await tratar(req({ acao: "convidar", email: "novo@x.com", nome: "Maria <b>",
 assert.ok(!chamadas.slice(n0).some((c) => c.u.includes("/auth/v1/invite")), "não pode usar o e-mail padrão do Supabase");
 let cv = JSON.parse(chamadas.slice(n0).find((c) => c.u.includes("brevo")).o.body);
 assert.deepEqual(cv.to, [{ email: "novo@x.com" }]); assert.equal(cv.subject, "Seu acesso ao Controle de Guias");
-assert.ok(cv.htmlContent.includes("https://x.github.io/app/#acesso=tok123&amp;tipo=invite") && cv.htmlContent.includes("Definir minha senha") && cv.htmlContent.includes("Central de Guias (envia guias)") && cv.htmlContent.includes("Maria &lt;b&gt;") && !cv.htmlContent.includes("Maria <b>"));
+assert.ok(cv.htmlContent.includes("https://x.github.io/app/#acesso=tok123&amp;tipo=invite") && cv.htmlContent.includes("Definir minha senha") && cv.htmlContent.includes("Controle de Guias (envia e gerencia guias)") && cv.htmlContent.includes("Maria &lt;b&gt;") && !cv.htmlContent.includes("Maria <b>"));
 assert.ok(cv.textContent.includes("https://x.github.io/app/#acesso=tok123&tipo=invite") && cv.textContent.includes("PIN inicial") && !/senha[^\n]*:\s*\S+@/.test(cv.textContent));
 // e-mail já cadastrado: cai para a redefinição de senha
 globalThis.__falharInvite = true; n0 = chamadas.length;
@@ -73,4 +73,15 @@ rotas.acesso_convite_info = { convidado_por: "Rauan", url_sistema: "https://x.gi
 assert.equal((await enviarPlanilha({ ...env, appsUrl: undefined }, "criar", {})).ok, false);
 assert.match((await enviarEmailRemessa(env, { destinatario: "T", destinatarios: [], enviado_por: "R", itens: [], url: null, gerado_em: "" })).erro, /não tem e-mail/);
 assert.equal(assuntoRemessa({ destinatario: "T", enviado_por: "R", itens: [{ paciente: "A", convenio: "SUS" }], url: null, gerado_em: "" }), "Guia enviada para T");
+// payload só em ASCII (acentos escapados) e nova tentativa quando o Apps Script acusa assinatura inválida
+assert.equal(jsonAscii({ n: "João ç" }), '{"n":"Jo\\u00e3o \\u00e7"}'); assert.deepEqual(JSON.parse(jsonAscii({ n: "João ç" })), { n: "João ç" });
+{
+  const corpos = []; const orig = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { corpos.push(JSON.parse(o.body)); return new Response(JSON.stringify(corpos.length === 1 ? { ok: false, erro: "Assinatura inválida." } : { ok: true }), { status: 200 }); };
+  const rr = await enviarPlanilha({ appsUrl: "http://apps", sheetsSecret: "segredo-teste" }, "criar", { paciente: "João", tipo: "Quimioterapia" });
+  globalThis.fetch = orig;
+  assert.equal(rr.ok, true); assert.equal(corpos.length, 2); assert.notEqual(corpos[0].nonce, corpos[1].nonce);
+  assert.ok(/^[\x20-\x7e]*$/.test(corpos[0].payload), "payload deve ser ASCII");
+  assert.equal(corpos[1].sig, await hmacHex("segredo-teste", `${corpos[1].ts}.${corpos[1].nonce}.criar.${corpos[1].payload}`));
+}
 console.log("guia-sync: todos os testes passaram");

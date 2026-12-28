@@ -8,7 +8,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const TZ = CFG.TIMEZONE || 'America/Fortaleza';
   const fmtDH = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
-  const PAPEL = { central_guias: 'Central de Guias', recepcao: 'Recepção', quimio: 'Quimioterapia', gestor: 'Gestor', admin: 'Administrador' };
+  const PAPEL = { central_guias: 'Controle de Guias', recepcao: 'Recepção', quimio: 'Quimioterapia', gestor: 'Gestor', admin: 'Administrador' };
 
   const E = { sess: null, perfil: null, aba: null, abas: {}, idleMin: Number(CFG.IDLE_MINUTES) || 30, mfaFator: null };
 

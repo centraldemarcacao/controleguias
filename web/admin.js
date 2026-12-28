@@ -2,12 +2,11 @@
 (() => {
   'use strict';
   const { $, esc, rpc, acao, toast, fmtDH, PAPEL, pill, abrirAcao, estado: E, registrarAba } = window.CG;
-  const SETOR_NOME = { CENTRAL: 'Central de Guias', RECEPCAO: 'Recepção', QUIMIO: 'Quimioterapia', FATURAMENTO: 'Faturamento' };
-
+  
   /* ================= ABA Convênios ================= */
   const convenios = (() => {
     const raiz = () => $('#aba-convenios');
-    const pode = () => ['central_guias', 'gestor', 'admin'].includes(E.perfil.papel);
+    const pode = () => ['central_guias', 'admin'].includes(E.perfil.papel);
     async function carregar() {
       const el = raiz();
       if (!el.innerHTML) el.innerHTML = '<div class="card"><div class="esqueleto" aria-busy="true"></div></div>';
@@ -69,8 +68,7 @@
   /* ================= ABA Acessos (somente o proprietário) ================= */
   const acessos = (() => {
     const raiz = () => $('#aba-acessos');
-    const PAPEIS = [['central_guias', 'Central de Guias (envia guias)'], ['gestor', 'Gestor (consulta)'], ['admin', 'Administrador (consulta)']];
-    const SETOR_PADRAO = { central_guias: 'CENTRAL', recepcao: 'RECEPCAO', quimio: 'QUIMIO', gestor: 'CENTRAL', admin: 'CENTRAL' };
+    const PAPEIS = [['central_guias', 'Controle de Guias — envia, exclui e gerencia tudo'], ['admin', 'Administrador — consulta e gerencia cadastros e sincronização'], ['gestor', 'Gestor — somente consulta']];
     async function carregar() {
       const el = raiz();
       if (!el.innerHTML) el.innerHTML = '<div class="card"><div class="esqueleto" aria-busy="true"></div></div>';
@@ -78,7 +76,8 @@
         const l = await rpc('acessos_listar');
         el.innerHTML = `<div class="card"><div class="linha"><h2 class="fixo" data-ico="usuariomais">Acessos ao sistema</h2><button class="btn fixo" id="ac-novo" data-ico="mais">Liberar novo acesso</button></div>
           <p class="dica">Só você (proprietário) vê esta tela. Para liberar: o sistema envia o convite por e-mail, a pessoa define a senha pelo link e, no primeiro acesso, troca o PIN inicial que você informou. Para quem esqueceu a senha ou perdeu o link, use "Reenviar link".</p>
-          <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Setor</th><th>Situação</th><th></th></tr></thead><tbody>${l.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(PAPEL[p.papel] || p.papel)}</td><td>${esc(SETOR_NOME[p.setor] || p.setor || '—')}</td>
+          <ul class="dica lista-perfis"><li><b>Controle de Guias</b>: envia guias, imprime etiquetas, exclui guias e gerencia destinatários, convênios e sincronização.</li><li><b>Administrador</b>: consulta as guias e gerencia destinatários, convênios e sincronização; não envia nem exclui guias.</li><li><b>Gestor</b>: somente consulta e exporta as guias enviadas.</li></ul>
+          <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th></th></tr></thead><tbody>${l.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(PAPEL[p.papel] || p.papel)}</td>
             <td>${p.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td class="acoes-linha">${String(p.email).toLowerCase() === String(E.perfil.email || '').toLowerCase() ? '<small>você</small>' : `<button class="btn mini sec" data-at="${esc(p.email)}" data-v="${p.ativo ? 0 : 1}">${p.ativo ? 'Desativar' : 'Reativar'}</button>`}${p.ativo ? ` <button class="btn mini sec" data-rl="${esc(p.email)}" data-nome="${esc(p.nome)}" data-papel="${esc(p.papel)}">Reenviar link</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
         $('#ac-novo').onclick = formulario;
         el.onclick = async (ev) => { const rl = ev.target.closest('[data-rl]');
@@ -92,20 +91,20 @@
     function formulario() {
       abrirAcao({ titulo: 'Liberar novo acesso', resumo: 'O e-mail de convite sai pelo sistema, com os dados de acesso e o link para a pessoa definir a senha. Se ela já tem login, escolha "Não" e só preencha o perfil. O PIN inicial você informa pessoalmente.', pin: null, rotuloOk: 'Salvar',
         campos: [{ id: 'email', rotulo: 'E-mail', tipo: 'texto', obrigatorio: true }, { id: 'nome', rotulo: 'Nome', tipo: 'texto', obrigatorio: true },
-          { id: 'papel', rotulo: 'Papel', tipo: 'select', opcoes: PAPEIS, obrigatorio: true },
+          { id: 'papel', rotulo: 'Perfil de acesso', tipo: 'select', opcoes: PAPEIS, obrigatorio: true },
           { id: 'convite', rotulo: 'Enviar convite por e-mail agora?', tipo: 'select', opcoes: [['sim', 'Sim, enviar convite'], ['nao', 'Não, a pessoa já tem login']], obrigatorio: true },
           { id: 'pin', rotulo: 'PIN inicial (4 dígitos; a pessoa troca no primeiro acesso)', tipo: 'texto', obrigatorio: true }],
         enviar: async ({ vals }) => {
           const email = vals.email.toLowerCase();
           if (vals.convite === 'sim') await window.CG.fn('guia-sync', { acao: 'convidar', email, nome: vals.nome, papel: vals.papel });
-          try { await acao('acesso_salvar', { p_email: email, p_nome: vals.nome, p_papel: vals.papel, p_setor: SETOR_PADRAO[vals.papel], p_pin: vals.pin }); }
+          try { await acao('acesso_salvar', { p_email: email, p_nome: vals.nome, p_papel: vals.papel, p_setor: null, p_pin: vals.pin }); }
           catch (e) { if (vals.convite === 'sim') return 'Convite enviado. Quando a pessoa definir a senha, volte aqui e salve o perfil (convite = "Não").'; throw e; }
           return vals.convite === 'sim' ? 'Convite enviado e perfil cadastrado.' : 'Perfil cadastrado.';
         }, depois: carregar });
     }
     return { carregar };
   })();
-  registrarAba('convenios', 'Convênios', 'tabela', ['central_guias', 'gestor', 'admin'], convenios);
-  registrarAba('sync', 'Sincronização', 'nuvem', ['central_guias', 'gestor', 'admin'], sync);
+  registrarAba('convenios', 'Convênios', 'tabela', ['central_guias', 'admin'], convenios);
+  registrarAba('sync', 'Sincronização', 'nuvem', ['central_guias', 'admin'], sync);
   registrarAba('acessos', 'Acessos', 'usuariomais', window.CG.TODOS, acessos);
 })();

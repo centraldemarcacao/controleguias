@@ -1,7 +1,7 @@
 {
   "name": "Controle de Guias",
   "short_name": "Guias",
-  "description": "Custódia e rastreabilidade de guias físicas: Central de Guias, Recepção, Quimioterapia e Faturamento.",
+  "description": "Custódia e rastreabilidade de guias físicas: envio de guias a destinatários, com planilha e e-mail.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

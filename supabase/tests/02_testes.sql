@@ -105,7 +105,7 @@ begin
     perform t.afirma('remessa recusada não grava nada', (select count(*) from public.remessas) = 0);
 
     j := t.j('central@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest,
-         '[{"nome":"Jurema Brito","convenio_id":' || v_sus || '},{"nome":"Carolina Silvestre","convenio_id":' || v_conv2 || '},{"nome":"Tadeu Silva","convenio_id":' || v_part || '}]'));
+         '[{"nome":"Jurema Brito","convenio_id":' || v_sus || '},{"nome":"Carolina Silvestre","convenio_id":' || v_conv2 || '},{"nome":"Tadeu Silva","convenio_id":' || v_part || ',"tipo":"quimioterapia"}]'));
     v_rem := (j -> 'remessa' ->> 'id')::bigint;
     perform t.afirma('envia a remessa com 3 pacientes', (j ->> 'ok') = 'true' and jsonb_array_length(j -> 'itens') = 3 and (j -> 'remessa' ->> 'destinatario') = 'Thalita Lima', left(j::text, 300));
     perform t.afirma('cada guia tem o seu convênio', (select count(distinct convenio_id) from public.guides where remessa_id = v_rem) = 3);
@@ -117,6 +117,10 @@ begin
     perform t.afirma('e-mail vai ao destinatário, com nomes e convênios',
       v_res::text like '%"email_remessa"%' and v_res::text like '%thalita@exemplo.org%' and v_res::text like '%Jurema Brito%' and v_res::text like '%Carolina Silvestre%'
       and v_res::text like '%Tadeu Silva%' and v_res::text like '%Unimed Nacional%' and v_res::text like '%"enviado_por"%', left(v_res::text, 500));
+    perform t.afirma('tipo da guia: Quimioterapia gravada e enviada à planilha e ao e-mail',
+      (select guide_type from public.guides where patient_name = 'Tadeu Silva') = 'treatment' and (select guide_type from public.guides where patient_name = 'Jurema Brito') = 'consultation'
+      and v_res::text like '%"tipo": "Quimioterapia"%' and v_res::text like '%"tipo": "Consulta"%', left(v_res::text, 600));
+    perform t.afirma('tipo de guia inválido recusa a remessa', t.e('central@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest, '[{"nome":"Ana Souza","convenio_id":' || v_sus || ',"tipo":"exame"}]')) like 'ERRO:%Tipo de guia%');
     perform t.afirma('e-mail da remessa leva o link da planilha', v_res::text like '%"url_planilha": "https://docs.google.com/spreadsheets/%');
     perform t.afirma('planilha_link devolve o endereço https', t.e('central@x', 'public.planilha_link()') like 'https://docs.google.com/spreadsheets/%');
     perform t.afirma('recepção não lê o link da planilha', t.e('recep@x', 'public.planilha_link()') like 'ERRO:%Seu perfil%');
@@ -140,6 +144,17 @@ begin
     perform t.afirma('filtra por convênio', (j ->> 'total') = '1' and j::text like '%Carolina Silvestre%' and j::text not like '%Tadeu%', left(j::text, 300));
     j := t.j('gestor@x', format('public.guias_enviadas(%L::jsonb)', format('{"destinatario_id":%s}', v_dest)));
     perform t.afirma('gestor filtra por destinatário', (j ->> 'total') = '3', left(j::text, 300));
+    perform t.afirma('guias enviadas informa o tipo', (t.j('central@x', 'public.guias_enviadas()'))::text like '%"tipo": "Quimioterapia"%');
+    perform t.afirma('gestor só consulta: não altera convênio, destinatário, sincronização nem exclui guia',
+      t.e('gestor@x', $q$public.convenio_salvar(null, 'Gestor Tenta')$q$) like 'ERRO:%Seu perfil%'
+      and t.e('gestor@x', $q$public.destinatario_salvar(null, 'Gestor Tenta', 'g@exemplo.org')$q$) like 'ERRO:%Seu perfil%'
+      and t.e('gestor@x', 'public.sync_status()') like 'ERRO:%Seu perfil%'
+      and t.e('gestor@x', format('public.guia_excluir(%s, ''5555'')', (select id from public.guides where patient_name = 'Tadeu Silva'))) like 'ERRO:%Seu perfil%');
+    perform t.afirma('administrador gerencia cadastros e sincronização, mas não envia nem exclui guia',
+      (t.j('admin@x', $q$public.convenio_salvar(null, 'Admin Convenio')$q$) ->> 'ok') = 'true'
+      and t.e('admin@x', 'public.sync_status()') not like 'ERRO:%'
+      and t.e('admin@x', format('public.remessa_enviar(%s, %L::jsonb)', v_dest, '[{"nome":"Ana Souza","convenio_id":' || v_sus || '}]')) like 'ERRO:%Seu perfil%'
+      and t.e('admin@x', format('public.guia_excluir(%s, ''6666'')', (select id from public.guides where patient_name = 'Tadeu Silva'))) like 'ERRO:%Seu perfil%');
     r := t.e('recep@x', 'public.guias_enviadas()');
     perform t.afirma('recepção não consulta guias enviadas', r like 'ERRO:%Seu perfil%', r);
     r := t.como('anon', 'select public.guias_enviadas()');
@@ -239,15 +254,17 @@ begin
     perform t.afirma('PIN sequencial de 4 dígitos é aceito', (j ->> 'ok') = 'true', j::text);
     j := t.j('central@x', $q$public.trocar_pin('1234', '0000')$q$);
     perform t.afirma('PIN com dígitos repetidos também é aceito', (j ->> 'ok') = 'true', j::text);
-    r := t.e('central@x', $q$public.acesso_salvar('semperfil@x', 'Sem Perfil', 'recepcao', 'RECEPCAO', '123456')$q$);
+    r := t.e('central@x', $q$public.acesso_salvar('semperfil@x', 'Sem Perfil', 'gestor', null, '123456')$q$);
     perform t.afirma('PIN inicial de 6 dígitos é recusado', r like 'ERRO:%exatamente 4%', r);
-    j := t.j('central@x', $q$public.acesso_salvar('semperfil@x', 'Sem Perfil', 'recepcao', 'RECEPCAO', '4321')$q$);
+    j := t.j('central@x', $q$public.acesso_salvar('semperfil@x', 'Sem Perfil', 'gestor', null, '4321')$q$);
     perform t.afirma('acesso liberado exige trocar o PIN inicial', (j ->> 'ok') = 'true' and (select deve_trocar_pin from public.perfis where email = 'semperfil@x'));
+    perform t.afirma('acesso_salvar só aceita Controle de Guias, Gestor e Administrador', t.e('central@x', $q$public.acesso_salvar('semperfil@x', 'X', 'recepcao', 'RECEPCAO', '4321')$q$) like 'ERRO:%Perfil inválido%');
+    perform t.afirma('setor "Controle de Guias" renomeado', (select name from public.sectors where code = 'CENTRAL') = 'Controle de Guias');
     j := t.j('central@x', 'public.acesso_convite_info()');
     perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
       and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 13);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 14);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

@@ -1,7 +1,7 @@
 # Controle de Guias — instruções para o Claude
 
-Sistema **simples de envio de guias físicas**: a Central de Guias cadastra pacientes (nome + convênio, um por um), escolhe o
-destinatário (com e-mail) e envia: e-mail imediato, planilha Google preenchida e etiquetas impressas (só "Para: destinatário").
+Sistema **simples de envio de guias físicas**: o Controle de Guias cadastra pacientes (nome + convênio, um por um), escolhe o
+destinatário (com e-mail) e envia: e-mail imediato, planilha Google preenchida e etiquetas opcionais (só "Para: destinatário"); cada guia é Consulta ou Quimioterapia (abas da planilha).
 Site estático (GitHub Pages) + Supabase. Identidade sóbria (azul-marinho `#0d3b66`). Plano **gratuito** do Supabase/GitHub:
 não adotar nada pago sem o dono pedir. Comunicação em **português do Brasil**.
 
@@ -20,7 +20,7 @@ não adotar nada pago sem o dono pedir. Comunicação em **português do Brasil*
 - `web/` — PWA em HTML/CSS/JS puros (CSP estrita: **sem estilo/handler inline**, sem bibliotecas). `app.js` (login/MFA/PIN/diálogo de ação/exclusão),
   `envio.js` (Enviar guias, Guias enviadas, Destinatários), `admin.js` (Convênios, Sincronização, Acessos), `xlsx.js`, `tema.js`, `icones.js`,
   `etiquetas.*`. O frontend **só usa RPCs** (argumentos com prefixo `p_`).
-- `supabase/` — `schema.sql`, `02_guias.sql` … `13_pin_convite.sql` (migrações **idempotentes**, nesta ordem), `verificar_instalacao.sql`,
+- `supabase/` — `schema.sql`, `02_guias.sql` … `14_perfis_tipo.sql` (migrações **idempotentes**, nesta ordem), `verificar_instalacao.sql`,
   `instalacao_completa.sql` (**gerado**: `python3 scripts/gerar_instalacao.py`), `functions/guia-sync` (e-mail Brevo + Apps Script, verify_jwt ligado).
 - Toda escrita passa por RPC `SECURITY DEFINER`; `authenticated` não tem INSERT/UPDATE/DELETE. `_travar_permissoes()` roda no fim de cada migração.
 - `integracoes/planilha/` — `Planilha.gs` (Apps Script) e o guia passo a passo.

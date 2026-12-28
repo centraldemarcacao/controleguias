@@ -1,6 +1,6 @@
 # Controle de Guias
 
-Envio e rastreio simples de **guias físicas**: a Central de Guias cadastra os pacientes (um a um, cada um com o seu convênio),
+Envio e rastreio simples de **guias físicas**: o Controle de Guias cadastra os pacientes (um a um, cada um com o seu convênio),
 escolhe **quem recebe** e clica em **Enviar**. No mesmo clique: o destinatário recebe um **e-mail** com nomes e convênios, a
 **planilha Google** é preenchida e as **etiquetas** abrem para imprimir numa única folha A4 (só com "Para: destinatário").
 Site estático (GitHub Pages) + Supabase (Postgres, RPCs, Edge Function) + Google Sheets/Apps Script + Brevo. **Tudo no plano gratuito.**
