@@ -65,6 +65,14 @@ function achar(sh, syncId) {
   return -1;
 }
 
+// Primeira linha livre (coluna A vazia): se alguém só limpar o conteúdo de uma linha em vez de excluí-la, a próxima guia ocupa o buraco.
+function primeiraLivre(sh) {
+  var n = sh.getLastRow(); if (n < 2) return 2;
+  var v = sh.getRange(2, 1, n - 1, 1).getValues();
+  for (var i = 0; i < v.length; i++) if (String(v[i][0]) === '') return i + 2;
+  return n + 1;
+}
+
 function linhaDe(d) { return [d.sync_id, d.criada_em, d.paciente, d.convenio, d.destinatario || '', d.enviado_por || '', d.numero, d.remessa || '']; }
 
 // Grava (ou atualiza) uma linha na aba do tipo da guia; se ela estiver na outra aba, move.
@@ -79,7 +87,7 @@ function gravar(d) {
 function criar(d) {
   if (!d || !/^[0-9a-f-]{36}$/.test(String(d.sync_id))) return { ok: false, erro: 'Vínculo inválido.' };
   var nova = gravar(d);
-  if (nova) aba(abaNome(d.tipo)).appendRow(nova);
+  if (nova) { var sh1 = aba(abaNome(d.tipo)); sh1.getRange(primeiraLivre(sh1), 1, 1, COLUNAS.length).setValues([nova]); }
   return { ok: true };
 }
 
@@ -96,7 +104,8 @@ function criarLote(d) {
   }
   [ABA_CONSULTA, ABA_QUIMIO].forEach(function (nome) {
     var l = novas[nome]; if (!l.length) return;
-    var sh = aba(nome); sh.getRange(sh.getLastRow() + 1, 1, l.length, COLUNAS.length).setValues(l);
+    var sh = aba(nome);
+    l.forEach(function (linha) { sh.getRange(primeiraLivre(sh), 1, 1, COLUNAS.length).setValues([linha]); });
   });
   return { ok: true, linhas: d.linhas.length };
 }
