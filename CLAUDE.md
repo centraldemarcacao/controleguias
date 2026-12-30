@@ -20,7 +20,7 @@ não adotar nada pago sem o dono pedir. Comunicação em **português do Brasil*
 - `web/` — PWA em HTML/CSS/JS puros (CSP estrita: **sem estilo/handler inline**, sem bibliotecas). `app.js` (login/MFA/PIN/diálogo de ação/exclusão),
   `envio.js` (Enviar guias, Guias enviadas, Destinatários), `admin.js` (Convênios, Sincronização, Acessos), `xlsx.js`, `tema.js`, `icones.js`,
   `etiquetas.*`. O frontend **só usa RPCs** (argumentos com prefixo `p_`).
-- `supabase/` — `schema.sql`, `02_guias.sql` … `17_etiqueta_medico.sql` (migrações **idempotentes**, nesta ordem), `verificar_instalacao.sql`,
+- `supabase/` — `schema.sql`, `02_guias.sql` … `18_situacao_medicos.sql` (migrações **idempotentes**, nesta ordem), `verificar_instalacao.sql`,
   `instalacao_completa.sql` (**gerado**: `python3 scripts/gerar_instalacao.py`), `functions/guia-sync` (e-mail Brevo + Apps Script, verify_jwt ligado).
 - Toda escrita passa por RPC `SECURITY DEFINER`; `authenticated` não tem INSERT/UPDATE/DELETE. `_travar_permissoes()` roda no fim de cada migração.
 - `integracoes/planilha/` — `Planilha.gs` (Apps Script) e o guia passo a passo.

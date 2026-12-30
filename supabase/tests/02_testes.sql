@@ -278,12 +278,31 @@ begin
       and (j -> 'itens' -> 1 ->> 'medico') is null and (j -> 'itens' -> 1 ->> 'data_atendimento') is null
       and (select medico from public.guides where patient_name = 'Ana Lima') = 'Dra. Marcele Aurea', left(j::text, 300));
     perform t.afirma('remessas_recentes devolve médico e data', (t.j('central@x', 'public.remessas_recentes(5)')::text) like '%Dra. Marcele Aurea%');
+    -- v18: médicos, situação da guia, filtros
+    perform t.afirma('médico digitado na remessa entra no cadastro', (select count(*) from public.medicos where nome = 'Dra. Marcele Aurea') = 1
+      and (t.j('central@x', 'public.medicos_listar(true)')::text) like '%Dra. Marcele Aurea%');
+    j := t.j('central@x', $q$public.medico_salvar(null, 'dr. joão   DA silva', true)$q$);
+    perform t.afirma('medico_salvar em Title Case', (j -> 'medico' ->> 'nome') = 'Dr. João da Silva', left(j::text, 200));
+    perform t.afirma('médico duplicado é recusado', t.e('central@x', $q$public.medico_salvar(null, 'DR. JOAO DA SILVA', true)$q$) like 'ERRO:%Já existe%');
+    perform t.afirma('gestor não cadastra médico', t.e('gestor@x', $q$public.medico_salvar(null, 'Dra. Teste', true)$q$) like 'ERRO:%');
+    perform t.afirma('médico pode ser excluído', (t.j('central@x', format('public.medico_excluir(%s)', (j -> 'medico' ->> 'id')::bigint)) ->> 'ok') = 'true');
+    j := t.j('central@x', $q$public.guias_enviadas('{"medico":"marcele"}'::jsonb)$q$);
+    perform t.afirma('filtro por médico', (j ->> 'total')::int = 1 and (j -> 'itens' -> 0 ->> 'paciente') = 'Ana Lima' and (j -> 'itens' -> 0 ->> 'situacao') = 'enviada', left(j::text, 300));
+    perform t.afirma('filtro por data do atendimento',
+      (t.j('central@x', $q$public.guias_enviadas('{"atend_de":"2026-12-30","atend_ate":"2026-12-30"}'::jsonb)$q$) ->> 'total')::int = 1
+      and (t.j('central@x', $q$public.guias_enviadas('{"atend_de":"2026-12-31"}'::jsonb)$q$) ->> 'total')::int = 0);
+    perform t.afirma('marcar guia como recebida',
+      (t.j('central@x', format('public.guia_situacao(%L::bigint[], %L)', '{' || (select id from public.guides where patient_name = 'Ana Lima') || '}', 'recebida')) ->> 'atualizadas')::int = 1
+      and (t.j('central@x', $q$public.guias_enviadas('{"situacao":"recebida"}'::jsonb)$q$) ->> 'total')::int = 1
+      and (t.j('central@x', $q$public.guias_enviadas('{}'::jsonb)$q$) -> 'resumo' ->> 'recebida')::int = 1);
+    perform t.afirma('gestor não altera situação', t.e('gestor@x', format('public.guia_situacao(%L::bigint[], %L)', '{1}', 'entregue')) like 'ERRO:%');
+    perform t.afirma('situação inválida é recusada', t.e('central@x', format('public.guia_situacao(%L::bigint[], %L)', '{1}', 'xis')) like 'ERRO:%Situação inválida%');
     perform t.afirma('setor "Controle de Guias" renomeado', (select name from public.sectors where code = 'CENTRAL') = 'Controle de Guias');
     j := t.j('central@x', 'public.acesso_convite_info()');
     perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
       and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 17);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 18);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

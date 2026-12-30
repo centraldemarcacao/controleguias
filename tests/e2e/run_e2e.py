@@ -185,6 +185,21 @@ with sync_playwright() as pw:
     page.click("#gv-limpar"); page.wait_for_timeout(500); page.select_option("#gv-conv", label="Particular"); page.click("#gv-form button[type=submit]"); page.wait_for_timeout(500)
     assert page.locator("#gv-corpo tr").count() == 2 and "Jurema" not in page.inner_text("#gv-corpo")
     page.screenshot(path=str(OUT / "02-guias-enviadas.png")); ok("Guias enviadas: busca por nome e filtro por convênio")
+    # situação da guia, filtro por médico/data, repetir e cadastro de médicos
+    page.click("#gv-limpar"); page.wait_for_timeout(500)
+    page.fill("#gv-med", "marcele"); page.fill("#gv-de", "2026-12-30"); page.fill("#gv-ate", "2026-12-30"); page.click("#gv-form button[type=submit]"); page.wait_for_timeout(500)
+    assert page.locator("#gv-corpo tr").count() == 1 and "Jurema Brito" in page.inner_text("#gv-corpo") and "Enviada" in page.inner_text("#gv-corpo"), page.inner_text("#gv-corpo")
+    page.locator("#gv-corpo tr:has-text('Jurema') [data-sit]").click(); page.wait_for_timeout(700)
+    assert "Entregue" in page.inner_text("#gv-corpo"); page.locator("#gv-corpo tr:has-text('Jurema') [data-sit]").click(); page.wait_for_timeout(700)
+    assert "Recebida" in page.inner_text("#gv-corpo") and psql("select situacao from guides where patient_search like '%jurema%'") == "recebida"
+    page.click("#gv-limpar"); page.wait_for_timeout(400); page.click("#gv-resumo [data-sit=recebida]"); page.wait_for_timeout(500)
+    assert page.locator("#gv-corpo tr").count() == 1 and "Recebidas: 1" in page.inner_text("#gv-resumo")
+    page.locator("#gv-corpo tr:has-text('Jurema') [data-rep]").click(); page.locator("#en-lista tbody tr").first.wait_for()
+    assert page.locator("#en-lista tbody tr").count() == 1 and "Jurema Brito" in page.inner_text("#en-lista") and "Dra. Marcele Aurea" in page.inner_text("#en-lista")
+    page.click("#en-lista [data-dup]"); assert page.locator("#en-lista tbody tr").count() == 2; page.click("#en-limpar")
+    aba(page, "medicos"); page.locator("#aba-medicos table").wait_for(); assert "Dra. Marcele Aurea" in page.inner_text("#aba-medicos")
+    ok("situação (entregue/recebida), filtros por médico/data, repetir guia e aba Médicos")
+    aba(page, "guias"); page.wait_for_timeout(500)
     page.click("#gv-limpar"); page.wait_for_timeout(500)
     page.locator("#gv-corpo tr:has-text('Tadeu Silva') [data-ex]").click()
     page.fill("#ac-confirma", "talvez"); page.fill("#acao-pin", "1111"); page.click("#acao-ok")
@@ -206,7 +221,7 @@ with sync_playwright() as pw:
     assert "Carla Central" in page.inner_text("#aba-acessos") and "Recepção" not in page.locator("#ac-novo").inner_text()
     page.click("#ac-novo"); assert page.locator("#ac-papel option").count() == 3; page.click("#acao-cancelar"); ok("Acessos visível ao proprietário (3 papéis oferecidos)")
     nomes = [page.locator("#nav button").nth(i).inner_text().strip() for i in range(page.locator("#nav button").count())]
-    assert nomes == ["Enviar guias", "Guias enviadas", "Destinatários", "Convênios", "Sincronização", "Acessos"], nomes
+    assert nomes == ["Enviar guias", "Guias enviadas", "Destinatários", "Médicos", "Convênios", "Sincronização", "Acessos"], nomes
     ok("menu enxuto: " + ", ".join(nomes))
     sair(page)
 
@@ -218,7 +233,7 @@ with sync_playwright() as pw:
     aba(page, "destinatarios"); page.wait_for_timeout(500); assert page.locator("#ds-novo").count() == 0, "gestor não cadastra destinatários"
     ok("Gestor só consulta: sem Enviar, Acessos, Convênios, Sincronização, exclusão e cadastro de destinatários"); sair(page)
     login(page, "admin"); nomes_adm = [page.locator("#nav button").nth(i).inner_text().strip() for i in range(page.locator("#nav button").count())]
-    assert nomes_adm == ["Guias enviadas", "Destinatários", "Convênios", "Sincronização"], nomes_adm
+    assert nomes_adm == ["Guias enviadas", "Destinatários", "Médicos", "Convênios", "Sincronização"], nomes_adm
     assert page.locator("#gv-corpo [data-ex]").count() == 0; ok("Administrador: consulta + cadastros e sincronização, sem envio nem exclusão"); sair(page)
     login(page, "recepcao"); page.wait_for_timeout(500)
     assert page.locator("#nav button").count() == 0 or page.locator("#sem-acesso").is_visible(); ok("Recepção não vê telas de envio (mensagem de perfil sem acesso)")

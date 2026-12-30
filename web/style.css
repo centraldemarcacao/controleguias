@@ -165,3 +165,5 @@ label.marca { display: flex; align-items: center; gap: .55rem; font-weight: 500;
 label.marca input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; }
 ul.lista-perfis { margin: .4rem 0 .9rem; padding-left: 1.2rem; }
 ul.lista-perfis li { margin: .15rem 0; }
+
+td.acoes-quebra{min-width:9.5rem}td.acoes-quebra .btn{margin:0 .3rem .3rem 0}

@@ -227,7 +227,7 @@
   function iniciarApp() {
     mostrar('app'); const p = E.perfil;
     $('#quem').textContent = `${p.nome} · ${PAPEL[p.papel]}${p.sector_name && p.sector_name !== PAPEL[p.papel] ? ' · ' + p.sector_name : ''}`;
-    const ORDEM = ['enviar', 'guias', 'destinatarios', 'convenios', 'sync'];
+    const ORDEM = ['enviar', 'guias', 'destinatarios', 'medicos', 'convenios', 'sync'];
     const lista = ORDEM.map((i) => E.abas[i]).filter((a) => a && a.papeis.includes(p.papel));
     $('#nav').innerHTML = lista.map((a) => `<button data-aba="${a.id}" data-ico="${a.ico}">${esc(a.titulo)}</button>`).join('');
     $('#nav').onclick = (ev) => { const b = ev.target.closest('[data-aba]'); if (b) irPara(b.dataset.aba); };
