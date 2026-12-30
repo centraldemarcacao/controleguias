@@ -65,7 +65,7 @@
     }
 
     const destAtual = () => destinos.find((d) => String(d.id) === $('#en-dest').value);
-    function infoDest() { const d = destAtual(); $('#en-dest-info').textContent = d ? `O e-mail será enviado para ${d.email}.` : ''; }
+    function infoDest() { const d = destAtual(); $('#en-dest-info').textContent = d ? (d.email ? `O e-mail será enviado para ${d.email}.` : 'Este destinatário não tem e-mail: a remessa e a planilha são registradas, mas nenhum e-mail é enviado.') : ''; }
 
     function adicionar() {
       const er = $('#en-erro'); er.hidden = true;
@@ -163,7 +163,7 @@
         const l = await rpc('destinatarios_listar', { p_somente_ativos: false });
         el.innerHTML = `<div class="card"><div class="linha"><h2 class="fixo" data-ico="pessoas">Destinatários</h2>${podeGerir() ? '<button class="btn fixo" id="ds-novo" data-ico="mais">Novo destinatário</button>' : ''}</div>
           <p class="dica">Quem recebe as guias que você envia. O e-mail cadastrado aqui recebe, na hora do envio, a lista de pacientes e convênios. Destinatário que já recebeu remessas não pode ser excluído: desative-o.</p>
-          ${l.length ? `<div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th>Remessas</th>${podeGerir() ? '<th></th>' : ''}</tr></thead><tbody>${l.map((d) => `<tr><td><b>${esc(d.nome)}</b></td><td>${esc(d.email)}</td><td>${d.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td>${d.remessas}</td>
+          ${l.length ? `<div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th>Remessas</th>${podeGerir() ? '<th></th>' : ''}</tr></thead><tbody>${l.map((d) => `<tr><td><b>${esc(d.nome)}</b></td><td>${esc(d.email || '—')}</td><td>${d.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td>${d.remessas}</td>
             ${podeGerir() ? `<td class="acoes-linha"><button class="btn mini sec" data-ed="${d.id}" data-ico="editar">Editar</button><button class="btn mini sec" data-at="${d.id}">${d.ativo ? 'Desativar' : 'Ativar'}</button><button class="btn mini sec perigo-txt" data-ex="${d.id}" data-ico="lixeira">Excluir</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
             : '<div class="vazio"><span data-ico="pessoas"></span><p>Nenhum destinatário cadastrado. Cadastre o primeiro para poder enviar guias.</p></div>'}</div>`;
         const por = (id) => l.find((d) => d.id === Number(id));
@@ -172,7 +172,7 @@
           const b = ev.target.closest('button'); if (!b || b.id === 'ds-novo') return;
           try {
             if (b.dataset.ed) formulario(por(b.dataset.ed));
-            else if (b.dataset.at) { const d = por(b.dataset.at); await acao('destinatario_salvar', { p_id: d.id, p_nome: d.nome, p_email: d.email, p_ativo: !d.ativo }); toast(d.ativo ? 'Destinatário desativado.' : 'Destinatário ativado.'); await carregar(); }
+            else if (b.dataset.at) { const d = por(b.dataset.at); await acao('destinatario_salvar', { p_id: d.id, p_nome: d.nome, p_email: d.email || '', p_ativo: !d.ativo }); toast(d.ativo ? 'Destinatário desativado.' : 'Destinatário ativado.'); await carregar(); }
             else if (b.dataset.ex) { const d = por(b.dataset.ex); if (confirm(`Excluir o destinatário "${d.nome}"? Esta ação não pode ser desfeita.`)) { await acao('destinatario_excluir', { p_id: d.id }); toast('Destinatário excluído.'); await carregar(); } }
           } catch (e) { toast(e.message, true); }
         };
@@ -181,7 +181,7 @@
     function formulario(d) {
       abrirAcao({ titulo: d ? 'Editar destinatário' : 'Novo destinatário', resumo: '', pin: null, rotuloOk: 'Salvar',
         campos: [{ id: 'nome', rotulo: 'Nome de quem recebe', tipo: 'texto', nomePessoa: true, obrigatorio: true, valor: d ? d.nome : '' },
-          { id: 'email', rotulo: 'E-mail (recebe a lista de pacientes)', tipo: 'texto', obrigatorio: true, valor: d ? d.email : '' }],
+          { id: 'email', rotulo: 'E-mail (opcional; recebe a lista de pacientes)', tipo: 'texto', obrigatorio: false, valor: d ? (d.email || '') : '' }],
         enviar: async ({ vals }) => { await acao('destinatario_salvar', { p_id: d ? d.id : null, p_nome: vals.nome, p_email: vals.email, p_ativo: d ? d.ativo : true }); return d ? 'Destinatário atualizado.' : 'Destinatário cadastrado.'; },
         depois: carregar });
     }

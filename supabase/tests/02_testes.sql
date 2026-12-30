@@ -244,7 +244,7 @@ begin
   end;
 
   -- PIN: 4 dígitos, sequência aceita, outros tamanhos recusados; PIN inicial obriga a troca
-  declare r text; j jsonb;
+  declare r text; j jsonb; v_txt text;
   begin
     r := t.e('recep2@x', $q$public.trocar_pin('9999', '12345')$q$);
     perform t.afirma('PIN novo com 5 dígitos é recusado', r like 'ERRO:%exatamente 4%', r);
@@ -264,12 +264,20 @@ begin
       public._titulo_ptbr('josé d''ávila'));
     perform t.afirma('destinatário e paciente são gravados em Title Case', (t.j('central@x', $q$public.destinatario_salvar(null, 'maria DA  silva', 'maria.silva@exemplo.org')$q$) -> 'destinatario' ->> 'nome') = 'Maria da Silva'
       and public._validar_nome_paciente('  joão   DOS santos ') = 'João dos Santos');
+    j := t.j('central@x', $q$public.destinatario_salvar(null, 'setor sem email', '')$q$);
+    perform t.afirma('destinatário pode ser salvo sem e-mail', (j ->> 'ok') = 'true' and (j -> 'destinatario' ->> 'email') is null and (j -> 'destinatario' ->> 'nome') = 'Setor Sem Email', left(j::text, 200));
+    perform t.afirma('e-mail informado continua validado', t.e('central@x', $q$public.destinatario_salvar(null, 'Outro Setor', 'abc')$q$) like 'ERRO:%e-mail válido%');
+    j := t.j('central@x', format('public.remessa_enviar(%s, %L::jsonb)', (j -> 'destinatario' ->> 'id')::bigint, '[{"nome":"paciente sem mail","convenio_id":' || (select id from public.convenios where nome = 'SUS') || '}]'));
+    v_txt := (public._sync_reservar(20))::text;
+    perform t.afirma('remessa sem e-mail: planilha segue, e-mail é cancelado sem erro',
+      coalesce((select status from public.sync_fila where remessa_id = (j -> 'remessa' ->> 'id')::bigint and tipo = 'email_remessa'), 'cancelado') = 'cancelado'
+      and v_txt like '%Paciente Sem Mail%' and v_txt not like '%email_remessa%', left(v_txt, 300));
     perform t.afirma('setor "Controle de Guias" renomeado', (select name from public.sectors where code = 'CENTRAL') = 'Controle de Guias');
     j := t.j('central@x', 'public.acesso_convite_info()');
     perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
       and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 15);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 16);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;
