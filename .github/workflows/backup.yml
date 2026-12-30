@@ -48,10 +48,8 @@ jobs:
         run: |
           faltam=""
           for s in SUPABASE_DB_URL BACKUP_PASSPHRASE; do [ -z "${!s}" ] && faltam="$faltam $s"; done
-          if [ "$PRIVADO" = "true" ] || [ -n "$SUPABASE_DB_URL$BACKUP_PASSPHRASE" ]; then
-            if [ -n "$faltam" ]; then echo "::error::Backup NÃO executado: falta(m) o(s) segredo(s)$faltam."; exit 1; fi
-          fi
-          if [ -z "$SUPABASE_DB_URL" ]; then echo "::warning::Backup NÃO executado neste repositório (sem segredos)."; echo "banco=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # sem os segredos o backup NÃO roda: falha de propósito (o GitHub avisa por e-mail), para nunca parecer que está tudo certo
+          if [ -n "$faltam" ]; then echo "::error::Backup NÃO executado: falta(m) o(s) segredo(s)$faltam. Cadastre em Settings > Secrets and variables > Actions."; exit 1; fi
           echo "banco=true" >> "$GITHUB_OUTPUT"
           echo "mes=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
           echo "releases=${BACKUP_RELEASES:-$PRIVADO}" >> "$GITHUB_OUTPUT"

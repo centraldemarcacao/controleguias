@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backup cifrado do banco (schema public: guias, movimentações, alertas, auditoria, parâmetros, perfis, setores).
+# Backup cifrado do banco (schema public: guias, movimentações, auditoria, remessas, destinatários, médicos, convênios, parâmetros, perfis, setores).
 # Uso:  SUPABASE_DB_URL=postgresql://... BACKUP_PASSPHRASE=... bash scripts/backup_pg.sh [pasta_de_saida]
 # Gera  <pasta>/controle-guias-AAAAMMDD-HHMM.dump.gpg  (AES-256). O arquivo SEM cifra nunca fica no disco depois do script.
 # NÃO inclui as senhas dos usuários (schema auth).
@@ -19,7 +19,7 @@ pg_dump --dbname="$SUPABASE_DB_URL" --schema=public --format=custom --no-owner -
 
 # confere que o dump é legível e que a trilha de auditoria está dentro (um backup vazio seria pior que nenhum)
 lista="$(pg_restore --list "$bruto")"
-for tabela in guides guide_movements guide_alerts guide_signatures auditoria perfis parametros sectors; do
+for tabela in guides guide_movements auditoria perfis parametros sectors convenios destinatarios remessas medicos schema_versao; do
   grep -q "TABLE DATA public $tabela " <<<"$lista" || { echo "ERRO: tabela $tabela ausente no dump." >&2; exit 3; }
 done
 
