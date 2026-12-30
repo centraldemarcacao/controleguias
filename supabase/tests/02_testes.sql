@@ -297,12 +297,23 @@ begin
       and (t.j('central@x', $q$public.guias_enviadas('{}'::jsonb)$q$) -> 'resumo' ->> 'recebida')::int = 1);
     perform t.afirma('gestor não altera situação', t.e('gestor@x', format('public.guia_situacao(%L::bigint[], %L)', '{1}', 'entregue')) like 'ERRO:%');
     perform t.afirma('situação inválida é recusada', t.e('central@x', format('public.guia_situacao(%L::bigint[], %L)', '{1}', 'xis')) like 'ERRO:%Situação inválida%');
+    -- v19: proprietário adicional
+    perform t.j('central@x', $q$public.acesso_salvar('fat@x', 'Fátima Fat', 'central_guias', null, '4321')$q$);
+    perform t.afirma('sem ser proprietário não gerencia acessos', t.e('fat@x', 'public.acessos_listar()') like 'ERRO:%proprietário%');
+    perform t.afirma('proprietário concede acesso total', (t.j('central@x', $q$public.acesso_proprietario('fat@x', true)$q$) ->> 'ok') = 'true');
+    perform t.afirma('co-proprietário gerencia acessos', jsonb_array_length(t.j('fat@x', 'public.acessos_listar()')) >= 8);
+    perform t.afirma('co-proprietário não concede proprietário', t.e('fat@x', $q$public.acesso_proprietario('gestor@x', true)$q$) like 'ERRO:%original%');
+    perform t.afirma('co-proprietário não desativa o original', t.e('fat@x', $q$public.acesso_ativar('central@x', false)$q$) like 'ERRO:%original%');
+    perform t.afirma('co-proprietário não altera o original', t.e('fat@x', $q$public.acesso_salvar('central@x', 'X', 'gestor', null, '4321')$q$) like 'ERRO:%original%');
+    perform t.afirma('proprietário só para Controle de Guias', t.e('central@x', $q$public.acesso_proprietario('gestor@x', true)$q$) like 'ERRO:%Controle de Guias%');
+    perform t.j('central@x', $q$public.acesso_salvar('fat@x', 'Fátima Fat', 'gestor', null, '4321')$q$);
+    perform t.afirma('mudar o perfil retira o proprietário', not (select proprietario from public.perfis where email = 'fat@x') and t.e('fat@x', 'public.acessos_listar()') like 'ERRO:%');
     perform t.afirma('setor "Controle de Guias" renomeado', (select name from public.sectors where code = 'CENTRAL') = 'Controle de Guias');
     j := t.j('central@x', 'public.acesso_convite_info()');
     perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
       and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 18);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 19);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

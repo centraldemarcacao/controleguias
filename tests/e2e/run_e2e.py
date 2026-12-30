@@ -218,8 +218,8 @@ with sync_playwright() as pw:
     assert "Tudo sincronizado" in page.inner_text("#aba-sync") and "Google Forms" not in page.inner_text("#aba-sync")
     page.screenshot(path=str(OUT / "03-sincronizacao.png")); ok("Sincronização em dia, sem resquícios do Forms")
     page.wait_for_selector("#nav [data-aba=acessos]"); aba(page, "acessos"); page.wait_for_timeout(500)
-    assert "Carla Central" in page.inner_text("#aba-acessos") and "Recepção" not in page.locator("#ac-novo").inner_text()
-    page.click("#ac-novo"); assert page.locator("#ac-papel option").count() == 3; page.click("#acao-cancelar"); ok("Acessos visível ao proprietário (3 papéis oferecidos)")
+    assert "Carla Central" in page.inner_text("#aba-acessos") and "Proprietário original" in page.inner_text("#aba-acessos") and "Recepção" not in page.locator("#ac-novo").inner_text()
+    page.click("#ac-novo"); assert page.locator("#ac-papel option").count() == 4; page.click("#acao-cancelar"); ok("Acessos visível ao proprietário (3 perfis + Proprietário oferecidos)")
     nomes = [page.locator("#nav button").nth(i).inner_text().strip() for i in range(page.locator("#nav button").count())]
     assert nomes == ["Enviar guias", "Guias enviadas", "Destinatários", "Médicos", "Convênios", "Sincronização", "Acessos"], nomes
     ok("menu enxuto: " + ", ".join(nomes))

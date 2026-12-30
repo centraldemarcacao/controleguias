@@ -68,21 +68,27 @@
   /* ================= ABA Acessos (somente o proprietário) ================= */
   const acessos = (() => {
     const raiz = () => $('#aba-acessos');
-    const PAPEIS = [['central_guias', 'Controle de Guias — envia, exclui e gerencia tudo'], ['admin', 'Administrador — consulta e gerencia cadastros e sincronização'], ['gestor', 'Gestor — somente consulta']];
+    let souDono = false;
+    const PAPEIS_BASE = [['central_guias', 'Controle de Guias — envia, exclui e gerencia tudo'], ['admin', 'Administrador — consulta e gerencia cadastros e sincronização'], ['gestor', 'Gestor — somente consulta']];
+    const PAPEIS = () => (souDono ? [...PAPEIS_BASE, ['proprietario', 'Proprietário — acesso total, igual ao meu (inclui gerenciar acessos)']] : PAPEIS_BASE);
     async function carregar() {
       const el = raiz();
       if (!el.innerHTML) el.innerHTML = '<div class="card"><div class="esqueleto" aria-busy="true"></div></div>';
       try {
         const l = await rpc('acessos_listar');
+        souDono = l.some((p) => p.dono_original && String(p.email).toLowerCase() === String(E.perfil.email || '').toLowerCase());
         el.innerHTML = `<div class="card"><div class="linha"><h2 class="fixo" data-ico="usuariomais">Acessos ao sistema</h2><button class="btn fixo" id="ac-novo" data-ico="mais">Liberar novo acesso</button></div>
-          <p class="dica">Só você (proprietário) vê esta tela. Para liberar: o sistema envia o convite por e-mail, a pessoa define a senha pelo link e, no primeiro acesso, troca o PIN inicial que você informou. Para quem esqueceu a senha ou perdeu o link, use "Reenviar link".</p>
-          <ul class="dica lista-perfis"><li><b>Controle de Guias</b>: envia guias, imprime etiquetas, exclui guias e gerencia destinatários, convênios e sincronização.</li><li><b>Administrador</b>: consulta as guias e gerencia destinatários, convênios e sincronização; não envia nem exclui guias.</li><li><b>Gestor</b>: somente consulta e exporta as guias enviadas.</li></ul>
-          <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th></th></tr></thead><tbody>${l.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(PAPEL[p.papel] || p.papel)}</td>
-            <td>${p.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td class="acoes-linha">${String(p.email).toLowerCase() === String(E.perfil.email || '').toLowerCase() ? '<small>você</small>' : `<button class="btn mini sec" data-at="${esc(p.email)}" data-v="${p.ativo ? 0 : 1}">${p.ativo ? 'Desativar' : 'Reativar'}</button>`}${p.ativo ? ` <button class="btn mini sec" data-rl="${esc(p.email)}" data-nome="${esc(p.nome)}" data-papel="${esc(p.papel)}">Reenviar link</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+          <p class="dica">Só os proprietários veem esta tela. Para liberar: o sistema envia o convite por e-mail, a pessoa define a senha pelo link e, no primeiro acesso, troca o PIN inicial que você informou. Para quem esqueceu a senha ou perdeu o link, use "Reenviar link".</p>
+          <ul class="dica lista-perfis"><li><b>Controle de Guias</b>: envia guias, imprime etiquetas, exclui guias e gerencia destinatários, convênios e sincronização.</li><li><b>Administrador</b>: consulta as guias e gerencia destinatários, convênios e sincronização; não envia nem exclui guias.</li><li><b>Gestor</b>: somente consulta e exporta as guias enviadas.</li><li><b>Proprietário</b>: igual ao Controle de Guias, mais gerenciar os acessos. Só o proprietário original concede ou retira.</li></ul>
+          <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th></th></tr></thead><tbody>${l.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(PAPEL[p.papel] || p.papel)}${p.dono_original ? ' · <b>Proprietário original</b>' : p.proprietario ? ' · <b>Proprietário</b>' : ''}</td>
+            <td>${p.ativo ? pill('ativo', 'ok') : pill('desativado', 'av')}</td><td class="acoes-linha">${String(p.email).toLowerCase() === String(E.perfil.email || '').toLowerCase() ? '<small>você</small>' : (p.dono_original ? '' : `<button class="btn mini sec" data-at="${esc(p.email)}" data-v="${p.ativo ? 0 : 1}">${p.ativo ? 'Desativar' : 'Reativar'}</button>`) + (souDono && !p.dono_original && p.ativo && p.papel === 'central_guias' ? ` <button class="btn mini sec" data-pr="${esc(p.email)}" data-v="${p.proprietario ? 0 : 1}">${p.proprietario ? 'Retirar proprietário' : 'Tornar proprietário'}</button>` : '')}${p.ativo ? ` <button class="btn mini sec" data-rl="${esc(p.email)}" data-nome="${esc(p.nome)}" data-papel="${esc(p.papel)}">Reenviar link</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
         $('#ac-novo').onclick = formulario;
         el.onclick = async (ev) => { const rl = ev.target.closest('[data-rl]');
           if (rl) { if (!confirm(`Enviar um novo link de acesso para ${rl.dataset.rl}?`)) return; rl.disabled = true;
             try { await window.CG.fn('guia-sync', { acao: 'convidar', email: rl.dataset.rl, nome: rl.dataset.nome, papel: rl.dataset.papel }); toast('Link enviado por e-mail.'); } catch (e) { toast(e.message, true); } finally { rl.disabled = false; } return; }
+          const pr = ev.target.closest('[data-pr]');
+          if (pr) { const dar = pr.dataset.v === '1'; if (!confirm(dar ? `Dar a ${pr.dataset.pr} o mesmo acesso que o seu (inclui gerenciar acessos)?` : `Retirar o acesso de proprietário de ${pr.dataset.pr}?`)) return;
+            try { await acao('acesso_proprietario', { p_email: pr.dataset.pr, p_sim: dar }); toast('Acesso atualizado.'); await carregar(); } catch (e) { toast(e.message, true); } return; }
           const b = ev.target.closest('[data-at]'); if (!b) return;
           if (b.dataset.v === '0' && !confirm(`Desativar o acesso de ${b.dataset.at}?`)) return;
           try { await acao('acesso_ativar', { p_email: b.dataset.at, p_ativo: b.dataset.v === '1' }); toast('Acesso atualizado.'); await carregar(); } catch (e) { toast(e.message, true); } };
@@ -91,14 +97,14 @@
     function formulario() {
       abrirAcao({ titulo: 'Liberar novo acesso', resumo: 'O e-mail de convite sai pelo sistema, com os dados de acesso e o link para a pessoa definir a senha. Se ela já tem login, escolha "Não" e só preencha o perfil. O PIN inicial você informa pessoalmente.', pin: null, rotuloOk: 'Salvar',
         campos: [{ id: 'email', rotulo: 'E-mail', tipo: 'texto', obrigatorio: true }, { id: 'nome', rotulo: 'Nome', tipo: 'texto', nomePessoa: true, obrigatorio: true },
-          { id: 'papel', rotulo: 'Perfil de acesso', tipo: 'select', opcoes: PAPEIS, obrigatorio: true },
+          { id: 'papel', rotulo: 'Perfil de acesso', tipo: 'select', opcoes: PAPEIS(), obrigatorio: true },
           { id: 'convite', rotulo: 'Enviar convite por e-mail agora?', tipo: 'select', opcoes: [['sim', 'Sim, enviar convite'], ['nao', 'Não, a pessoa já tem login']], obrigatorio: true },
           { id: 'pin', rotulo: 'PIN inicial (4 dígitos; a pessoa troca no primeiro acesso)', tipo: 'texto', obrigatorio: true }],
         enviar: async ({ vals }) => {
-          const email = vals.email.toLowerCase();
-          if (vals.convite === 'sim') await window.CG.fn('guia-sync', { acao: 'convidar', email, nome: vals.nome, papel: vals.papel });
-          try { await acao('acesso_salvar', { p_email: email, p_nome: vals.nome, p_papel: vals.papel, p_setor: null, p_pin: vals.pin }); }
-          catch (e) { if (vals.convite === 'sim') return 'Convite enviado. Quando a pessoa definir a senha, volte aqui e salve o perfil (convite = "Não").'; throw e; }
+          const email = vals.email.toLowerCase(), prop = vals.papel === 'proprietario', papel = prop ? 'central_guias' : vals.papel;
+          if (vals.convite === 'sim') await window.CG.fn('guia-sync', { acao: 'convidar', email, nome: vals.nome, papel });
+          try { await acao('acesso_salvar', { p_email: email, p_nome: vals.nome, p_papel: papel, p_setor: null, p_pin: vals.pin }); if (prop) await acao('acesso_proprietario', { p_email: email, p_sim: true }); }
+          catch (e) { if (vals.convite === 'sim') return 'Convite enviado. Quando a pessoa definir a senha, volte aqui e salve o perfil (convite = "Não")' + (prop ? ', depois use "Tornar proprietário".' : '.'); throw e; }
           return vals.convite === 'sim' ? 'Convite enviado e perfil cadastrado.' : 'Perfil cadastrado.';
         }, depois: carregar });
     }
