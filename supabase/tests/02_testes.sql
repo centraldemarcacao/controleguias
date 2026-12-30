@@ -272,12 +272,18 @@ begin
     perform t.afirma('remessa sem e-mail: planilha segue, e-mail é cancelado sem erro',
       coalesce((select status from public.sync_fila where remessa_id = (j -> 'remessa' ->> 'id')::bigint and tipo = 'email_remessa'), 'cancelado') = 'cancelado'
       and v_txt like '%Paciente Sem Mail%' and v_txt not like '%email_remessa%', left(v_txt, 300));
+    j := t.j('central@x', format('public.remessa_enviar(%s, %L::jsonb)', (select id from public.destinatarios where email is null limit 1), '[{"nome":"ana lima","convenio_id":' || (select id from public.convenios where nome = 'SUS') || ',"medico":"dra. marcele  AUREA","data_atendimento":"2026-12-30"},{"nome":"bia souza","convenio_id":' || (select id from public.convenios where nome = 'SUS') || '}]'));
+    perform t.afirma('guia guarda médico (Title Case) e data; sem eles fica nulo',
+      (j -> 'itens' -> 0 ->> 'medico') = 'Dra. Marcele Aurea' and (j -> 'itens' -> 0 ->> 'data_atendimento') = '2026-12-30'
+      and (j -> 'itens' -> 1 ->> 'medico') is null and (j -> 'itens' -> 1 ->> 'data_atendimento') is null
+      and (select medico from public.guides where patient_name = 'Ana Lima') = 'Dra. Marcele Aurea', left(j::text, 300));
+    perform t.afirma('remessas_recentes devolve médico e data', (t.j('central@x', 'public.remessas_recentes(5)')::text) like '%Dra. Marcele Aurea%');
     perform t.afirma('setor "Controle de Guias" renomeado', (select name from public.sectors where code = 'CENTRAL') = 'Controle de Guias');
     j := t.j('central@x', 'public.acesso_convite_info()');
     perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
       and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 16);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 17);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

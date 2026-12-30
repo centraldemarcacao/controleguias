@@ -136,6 +136,8 @@ with sync_playwright() as pw:
     page.fill("#en-nome", "RAUAN COSTA E SILVA"); page.locator("#en-conv").focus(); assert page.input_value("#en-nome") == "Rauan Costa e Silva"; page.fill("#en-nome", "")
     ok("nome do paciente vira Title Case pt-BR ao sair do campo")
     for nome, conv in [("Jurema Brito", "SUS"), ("Carolina Silvestre", "Particular"), ("Tadeu Silva", "SUS")]:
+        if nome == "Jurema Brito": page.fill("#en-med", "dra. marcele  AUREA"); page.press("#en-med", "Tab"); page.fill("#en-data", "2026-12-30")
+        else: page.fill("#en-med", ""); page.fill("#en-data", "")
         page.fill("#en-nome", nome); page.select_option("#en-conv", label=conv); page.press("#en-nome", "Enter"); page.wait_for_timeout(150)
     assert page.locator("#en-lista tbody tr").count() == 3 and "Enviar 3 guia(s) para Thalita Lima" in page.inner_text("#en-enviar")
     page.locator("#en-lista tr:has-text('Tadeu Silva') [data-rm]").click(); assert page.locator("#en-lista tbody tr").count() == 2
@@ -152,9 +154,11 @@ with sync_playwright() as pw:
     et.locator(".etq").first.wait_for(timeout=10000)
     assert et.locator(".etq").count() == 3 and et.locator(".folha").count() == 1, "as 3 etiquetas devem caber numa única folha"
     tx = et.inner_text("#folhas")
-    for esperado in ("Jurema Brito", "Carolina Silvestre", "Tadeu Silva", "Para: Thalita Lima", "Convênio: SUS", "Convênio: Particular"):
+    for esperado in ("Jurema Brito", "Carolina Silvestre", "Tadeu Silva", "Para: Thalita Lima", "Guia de consulta · SUS", "Guia de consulta · Particular", "Guia de quimioterapia · Particular", "Dra. Marcele Aurea · Atendimento dia 30/12", "Entregue:", "Recebido:"):
         assert esperado in tx, (esperado, tx)
     assert "De:" not in tx and "Carla Central" not in tx, "a etiqueta deve mostrar só quem recebe"
+    assert et.evaluate("(() => { const b = document.querySelector('.etq').getBoundingClientRect(); return Math.abs(b.width / 96 * 25.4 - 100) < 0.6 && Math.abs(b.height / 96 * 25.4 - 42) < 0.6; })()"), "etiqueta deve medir 100 x 42 mm"
+    assert "opcional" not in tx.lower() and "opcional" not in page.inner_text("#en-add").lower(), "não deve aparecer a palavra opcional"
     assert et.evaluate("(() => { const g = document.querySelector('.grade'); return g.scrollHeight <= g.clientHeight + 1 && document.querySelector('.folha').scrollHeight <= document.querySelector('.folha').clientHeight + 1; })()"), "etiquetas estouram a folha"
     et.screenshot(path=str(OUT / "01b-etiquetas.png"), full_page=True); et.close()
     page.locator("#en-resultado.ok").wait_for(timeout=10000)

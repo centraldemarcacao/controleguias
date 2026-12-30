@@ -16,8 +16,9 @@
       fechar() { try { w.close(); } catch (e) { /* já fechada */ } window.removeEventListener('message', ouvir); },
     };
   }
+  const dataBr = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); return m ? `${m[3]}/${m[2]}` : ''; };
   const dadosEtiqueta = (destinatario, quando, itens) => ({ destinatario, quando: fmtDH(quando),
-    itens: itens.map((i) => ({ paciente: i.paciente, convenio: i.convenio, numero: i.numero })) });
+    itens: itens.map((i) => ({ paciente: i.paciente, convenio: i.convenio, tipo: i.tipo, medico: i.medico || '', data: dataBr(i.data_atendimento), numero: i.numero })) });
 
   const papelAtual = () => (window.CG.estado.perfil || {}).papel;
   const podeExcluir = () => papelAtual() === 'central_guias';          // só o Controle de Guias exclui guias
@@ -38,6 +39,8 @@
           <label>Paciente <small>(somente o nome)</small><input id="en-nome" maxlength="120" required autofocus></label>
           <label>Convênio<select id="en-conv" required><option value="">Carregando…</option></select></label>
           <label>Tipo da guia<select id="en-tipo"><option value="Consulta">Consulta</option><option value="Quimioterapia">Quimioterapia</option></select></label>
+          <label>Médico(a)<input id="en-med" maxlength="80" placeholder="Ex.: Dra. Marcele Aurea"></label>
+          <label>Data do atendimento<input id="en-data" type="date"></label>
           <button class="btn sec fixo" type="submit" data-ico="mais">Adicionar</button>
         </form>
         <div id="en-lista"></div>
@@ -51,7 +54,7 @@
       $('#en-dest').onchange = () => { ultimoDest = $('#en-dest').value; infoDest(); atualizar(); };
       $('#en-conv').onchange = () => { ultimoConv = $('#en-conv').value; };
       $('#en-add').addEventListener('submit', (ev) => { ev.preventDefault(); adicionar(); });
-      window.CG.aoSair($('#en-nome'));
+      window.CG.aoSair($('#en-nome')); window.CG.aoSair($('#en-med'));
       $('#en-enviar').onclick = enviar;
       $('#en-tipo').onchange = () => { ultimoTipo = $('#en-tipo').value; };
       $('#en-imprimir').onclick = () => {
@@ -73,13 +76,13 @@
       if (nome.length < 2) { er.textContent = 'Informe o nome do paciente.'; er.hidden = false; return; }
       if (!conv) { er.textContent = 'Escolha o convênio deste paciente.'; er.hidden = false; return; }
       if (itens.length >= 60) { er.textContent = 'Máximo de 60 pacientes por remessa.'; er.hidden = false; return; }
-      itens.push({ nome, convenio_id: conv.id, convenio_nome: conv.nome, tipo: $('#en-tipo').value });
+      itens.push({ nome, convenio_id: conv.id, convenio_nome: conv.nome, tipo: $('#en-tipo').value, medico: window.CG.titulo($('#en-med').value), data_atendimento: $('#en-data').value });
       $('#en-nome').value = ''; $('#en-nome').focus(); renderLista(); atualizar();
     }
 
     function renderLista() {
       $('#en-lista').innerHTML = itens.length
-        ? `<div class="tabela-wrap"><table><thead><tr><th>#</th><th>Paciente</th><th>Convênio</th><th>Tipo</th><th></th></tr></thead><tbody>${itens.map((i, n) => `<tr><td>${n + 1}</td><td><b>${esc(i.nome)}</b></td><td>${esc(i.convenio_nome)}</td><td>${esc(i.tipo)}</td>
+        ? `<div class="tabela-wrap"><table><thead><tr><th>#</th><th>Paciente</th><th>Convênio</th><th>Tipo</th><th>Atendimento</th><th></th></tr></thead><tbody>${itens.map((i, n) => `<tr><td>${n + 1}</td><td><b>${esc(i.nome)}</b></td><td>${esc(i.convenio_nome)}</td><td>${esc(i.tipo)}</td><td>${esc([i.medico, dataBr(i.data_atendimento)].filter(Boolean).join(' · ') || '—')}</td>
           <td><button class="btn mini sec perigo-txt" type="button" data-rm="${n}" data-ico="lixeira" aria-label="Remover ${esc(i.nome)}">Remover</button></td></tr>`).join('')}</tbody></table></div>`
         : '<div class="vazio"><span data-ico="pessoas"></span><p>Nenhum paciente na lista. Adicione o primeiro acima.</p></div>';
       if (window.aplicarIcones) window.aplicarIcones($('#en-lista'));
@@ -99,7 +102,7 @@
       const jan = $('#en-etq').checked ? janelaEtiquetas() : null;   // só se marcado; abre já (dentro do clique), senão o navegador bloqueia a janela
       if ($('#en-etq').checked && !jan) toast('O navegador bloqueou a janela das etiquetas. Permita pop-ups deste site ou use "Imprimir etiquetas" depois do envio.', true);
       try {
-        const r = await acao('remessa_enviar', { p_destinatario_id: d.id, p_itens: itens.map((i) => ({ nome: i.nome, convenio_id: i.convenio_id, tipo: i.tipo })), p_pin: null });
+        const r = await acao('remessa_enviar', { p_destinatario_id: d.id, p_itens: itens.map((i) => ({ nome: i.nome, convenio_id: i.convenio_id, tipo: i.tipo, medico: i.medico, data_atendimento: i.data_atendimento })), p_pin: null });
         ultima = { destinatario: r.remessa.destinatario, enviado_em: r.remessa.enviado_em, itens: r.itens };
         if (jan) jan.enviar(dadosEtiqueta(ultima.destinatario, ultima.enviado_em, ultima.itens)); else $('#en-pos').hidden = false;
         const n = r.itens.length; itens = []; renderLista(); atualizar();
