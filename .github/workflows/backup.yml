@@ -68,6 +68,7 @@ jobs:
           echo "/usr/lib/postgresql/$v/bin" >> "$GITHUB_PATH"
 
       - name: Backup do banco
+        id: bk
         if: steps.cfg.outputs.banco == 'true'
         run: |
           bash scripts/backup_pg.sh backups
@@ -89,3 +90,13 @@ jobs:
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Backup $tag" --latest=false --notes "Backup cifrado (AES-256): último backup do mês."
           cp backups/banco-*.dump.gpg "backups/banco-${{ steps.cfg.outputs.mes }}.dump.gpg"
           gh release upload "$tag" "backups/banco-${{ steps.cfg.outputs.mes }}.dump.gpg" --clobber
+
+      - name: Registrar o resultado no banco (alimenta o alerta do sistema)
+        if: always() && steps.cfg.outputs.banco == 'true'
+        run: |
+          command -v psql >/dev/null || exit 0
+          ok=false; bytes=0; det="falha no backup"
+          if [ "${{ steps.bk.outcome }}" = "success" ]; then
+            ok=true; arq="$(ls backups/banco-*.dump.gpg 2>/dev/null | head -1)"; bytes="$(stat -c %s "$arq" 2>/dev/null || echo 0)"; det="$(basename "$arq")"
+          fi
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -qc "select public._backup_registrar('backup', $ok, $bytes, '$det')" >/dev/null && echo "Resultado registrado." || echo "::warning::Não foi possível registrar o resultado no banco (migração 20 aplicada?)."

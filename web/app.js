@@ -224,6 +224,16 @@
     $$('#nav button').forEach((b) => { if (b.dataset.aba === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     const m = E.abas[id]; if (m.abrir) m.abrir(); else m.carregar();
   }
+  // faixa de alerta (backup, integridade, fila) para quem gerencia; some quando está tudo certo
+  async function atualizarSaude() {
+    const f = $('#faixa-saude'); if (!f) return;
+    if (!E.perfil || !['central_guias', 'admin'].includes(E.perfil.papel)) { f.hidden = true; return; }
+    try {
+      const h = await rpc('saude_sistema');
+      f.innerHTML = h.alertas.map((a) => `<div class="msg ${a.nivel === 'erro' ? 'er' : 'av'}">${esc(a.texto)}</div>`).join('');
+      f.hidden = !h.alertas.length;
+    } catch { f.hidden = true; }
+  }
   function iniciarApp() {
     mostrar('app'); const p = E.perfil;
     $('#quem').textContent = `${p.nome} · ${PAPEL[p.papel]}${p.sector_name && p.sector_name !== PAPEL[p.papel] ? ' · ' + p.sector_name : ''}`;
@@ -235,6 +245,7 @@
     if (lista.length) irPara(lista[0].id);
     else { const m = $('#sem-acesso'); if (m) m.hidden = false; }
     armarInatividade();
+    atualizarSaude();
     // "Acessos" só aparece para o proprietário (o banco confere de novo em cada chamada)
     rpc('acessos_autorizado').then((ok) => { if (ok === true && E.abas.acessos && !$('#nav [data-aba=acessos]')) {
       const b = document.createElement('button'); b.dataset.aba = 'acessos'; b.dataset.ico = E.abas.acessos.ico; b.textContent = E.abas.acessos.titulo; $('#nav').appendChild(b);
@@ -299,7 +310,7 @@
   }
 
   const TODOS = ['central_guias', 'recepcao', 'quimio', 'gestor', 'admin'];
-  window.CG = { titulo: tituloPtBr, aoSair, excluirGuia, $, $$, esc, rpc, acao, fn, sincronizar, convenios, toast, fmtDH, PAPEL, pill, abrirAcao, baixarTabela, estado: E, registrarAba, irPara, TODOS };
+  window.CG = { titulo: tituloPtBr, aoSair, excluirGuia, $, $$, esc, rpc, acao, fn, sincronizar, convenios, toast, fmtDH, PAPEL, pill, abrirAcao, baixarTabela, estado: E, registrarAba, irPara, TODOS, atualizarSaude };
   document.addEventListener('DOMContentLoaded', () => { setTimeout(iniciar, 0); });
   // envio.js e admin.js registram as abas antes de iniciar() montar a navegação
 })();

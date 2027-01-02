@@ -51,7 +51,13 @@ Painel do projeto → **Edge Functions → Secrets → Add new secret**. Cadastr
 ### 5. Acessos de outras pessoas (opcional)
 Aba **Acessos** (só você): "Liberar novo acesso" envia o convite por e-mail e grava perfil e PIN. Só os perfis *Controle de Guias*, *Gestor* e *Administrador* têm telas; a Recepção e a Quimioterapia deixaram de usar o sistema.
 
-### 6. Opcional
+### 6. Proteção dos dados (backups)
+- **GitHub → Settings → Secrets → Actions:** cadastre `SUPABASE_DB_URL` (string de conexão do banco, *Session pooler*) e `BACKUP_PASSPHRASE` (frase longa, 16+ caracteres; **guarde em dois lugares**, sem ela o backup não abre). Depois rode *Actions → Backup diário do banco → Run workflow*.
+- O sistema mostra uma **faixa vermelha** no topo (para o Controle de Guias e o Administrador) se o último backup tiver mais de 48 horas; o teste de restauração roda todo dia 3 (*Teste mensal de restauração do backup*) e também pode ser rodado à mão.
+- **Sincronização → Proteção dos dados → Conferir integridade** recalcula as cadeias de hash e confirma que nenhuma guia nem a auditoria foi alterada.
+- **Cópia semanal da planilha no seu Drive:** cole o `Planilha.gs` atualizado, escolha a função `instalarBackupSemanal` e clique em *Executar* (autorize). Nova implantação só é necessária se quiser a versão v15 no endereço /exec.
+
+### 7. Opcional
 - Workflow **Atualizar banco** do GitHub: cadastre o segredo `SUPABASE_DB_URL` (Settings → Secrets → Actions) com a connection string do Supabase. Só você digita; não envie no chat.
 - Em Supabase → Edge Functions, a função antiga **`forms-lote`** pode ser excluída (já foi desativada).
 - Sem nomes no e-mail: `update public.parametros set valor='false' where chave='email_com_nomes';`

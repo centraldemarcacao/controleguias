@@ -308,12 +308,22 @@ begin
     perform t.afirma('proprietário só para Controle de Guias', t.e('central@x', $q$public.acesso_proprietario('gestor@x', true)$q$) like 'ERRO:%Controle de Guias%');
     perform t.j('central@x', $q$public.acesso_salvar('fat@x', 'Fátima Fat', 'gestor', null, '4321')$q$);
     perform t.afirma('mudar o perfil retira o proprietário', not (select proprietario from public.perfis where email = 'fat@x') and t.e('fat@x', 'public.acessos_listar()') like 'ERRO:%');
+    -- v20: proteção dos dados
+    j := t.j('central@x', 'public.verificar_integridade()');
+    perform t.afirma('integridade confere', (j ->> 'ok') = 'true' and (j ->> 'cadeias_quebradas') = '0', left(j::text, 300));
+    j := t.j('central@x', 'public.saude_sistema()');
+    perform t.afirma('sem backup registrado gera alerta de erro', (j -> 'alertas' -> 0 ->> 'codigo') = 'backup' and (j -> 'alertas' -> 0 ->> 'nivel') = 'erro', left(j::text, 300));
+    perform public._backup_registrar('backup', true, 1000, 'teste');
+    perform public._backup_registrar('restauracao', true, null, 'teste');
+    j := t.j('central@x', 'public.saude_sistema()');
+    perform t.afirma('backup recente tira o alerta', not (j::text like '%"codigo": "backup"%') and not (j::text like '%"codigo": "restauracao"%') and (j ->> 'horas_desde_backup')::numeric < 1, left(j::text, 300));
+    perform t.afirma('gestor não vê saúde do sistema', t.e('gestor@x', 'public.saude_sistema()') like 'ERRO:%');
     perform t.afirma('setor "Controle de Guias" renomeado', (select name from public.sectors where code = 'CENTRAL') = 'Controle de Guias');
     j := t.j('central@x', 'public.acesso_convite_info()');
     perform t.afirma('dados do convite só para o proprietário', (j ->> 'convidado_por') = 'Carla Central'
       and t.e('recep@x', 'public.acesso_convite_info()') like 'ERRO:%proprietário%');
   end;
 
-  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 19);
+  perform t.afirma('instalação na versão esperada', public.versao_schema() = public._versao_esperada() and public._versao_esperada() = 20);
   raise notice 'TODOS OS TESTES PASSARAM';
 end $$;

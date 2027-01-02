@@ -1,0 +1,69 @@
+name: Teste mensal de restauração do backup
+
+# Todo dia 3 às 04:10 (Fortaleza): baixa o backup mais recente, restaura num banco vazio e confere a integridade.
+# O resultado é registrado no banco (o sistema avisa se passar de 40 dias sem teste). Também pode ser rodado à mão.
+on:
+  schedule:
+    - cron: "10 7 3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  restaurar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: teste
+          POSTGRES_DB: restaurado
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      RESTORE_DB_URL: postgresql://postgres:teste@localhost:5432/restaurado
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Conferir configuração
+        run: |
+          for s in SUPABASE_DB_URL BACKUP_PASSPHRASE; do [ -z "${!s}" ] && { echo "::error::Falta o segredo $s (Settings > Secrets and variables > Actions)."; exit 1; }; done
+          echo ok
+
+      - name: Instalar cliente do PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17 >/dev/null
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Baixar o backup mais recente
+        run: |
+          mkdir -p baixado
+          for id in $(gh run list --workflow backup.yml --status success --limit 10 --json databaseId --jq '.[].databaseId'); do
+            gh run download "$id" --dir baixado 2>/dev/null || true
+            if ls baixado/*/banco-*.dump.gpg >/dev/null 2>&1 || ls baixado/banco-*.dump.gpg >/dev/null 2>&1; then echo "usando a execução $id"; break; fi
+          done
+          arq="$(ls baixado/*/banco-*.dump.gpg baixado/banco-*.dump.gpg 2>/dev/null | head -1)"
+          [ -n "$arq" ] || { echo "::error::Nenhum backup encontrado nos últimos 10 dias."; exit 1; }
+          echo "ARQ=$arq" >> "$GITHUB_ENV"
+
+      - name: Restaurar e conferir
+        run: bash scripts/testar_restauracao.sh "$ARQ" | tee resultado.txt
+
+      - name: Registrar o resultado no banco
+        if: always()
+        run: |
+          [ -n "$SUPABASE_DB_URL" ] || exit 0
+          ok=false; det="falha na restauração"
+          if [ "${{ job.status }}" = "success" ]; then ok=true; det="$(tail -1 resultado.txt)"; fi
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -qc "select public._backup_registrar('restauracao', $ok, null, '$det')" >/dev/null && echo "Resultado registrado." || echo "::warning::Não foi possível registrar no banco."

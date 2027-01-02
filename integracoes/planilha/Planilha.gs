@@ -10,11 +10,11 @@
  */
 var ABA_CONSULTA = 'Consultas', ABA_QUIMIO = 'Quimioterapia', ABA_ANTIGA = 'Guias';   // a aba antiga "Guias" vira "Consultas" sozinha
 var COLUNAS = ['Vínculo', 'Data/hora', 'Paciente', 'Convênio', 'Destinatário', 'Enviado por', 'Guia', 'Remessa'];
-var VERSAO = 'v14';
+var VERSAO = 'v15';
 var JANELA_S = 300;
 
 // Abrir o endereço /exec no navegador mostra esta linha: serve para conferir qual versão do código está no ar.
-function doGet() { return ContentService.createTextOutput('Controle de Guias - planilha v14 (abas Consultas e Quimioterapia)'); }
+function doGet() { return ContentService.createTextOutput('Controle de Guias - planilha v15 (abas Consultas e Quimioterapia)'); }
 
 function doPost(e) {
   try {
@@ -122,3 +122,27 @@ function excluir(d) {
 function saida(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function hex(bytes) { return bytes.map(function (b) { return ('0' + (b & 0xFF).toString(16)).slice(-2); }).join(''); }
 function iguais(a, b) { if (a.length !== b.length) return false; var d = 0; for (var i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
+
+/* ---------- Cópia de segurança semanal da planilha (no seu Google Drive) ----------
+ * Rode UMA vez a função instalarBackupSemanal (botão Executar) e autorize. Toda segunda-feira, de madrugada,
+ * uma cópia da planilha é salva na pasta "Controle de Guias - Backups" do seu Drive; as 12 mais recentes ficam guardadas.
+ * É uma segunda cópia FORA do GitHub e do Supabase (não inclui guias já excluídas, pois a exclusão apaga a linha). */
+var PASTA_BACKUP = 'Controle de Guias - Backups', COPIAS_GUARDADAS = 12;
+
+function backupSemanal() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var pastas = DriveApp.getFoldersByName(PASTA_BACKUP);
+  var pasta = pastas.hasNext() ? pastas.next() : DriveApp.createFolder(PASTA_BACKUP);
+  var carimbo = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  DriveApp.getFileById(ss.getId()).makeCopy('Backup ' + ss.getName() + ' ' + carimbo, pasta);
+  var arquivos = [], it = pasta.getFiles();
+  while (it.hasNext()) { var f = it.next(); arquivos.push({ f: f, t: f.getDateCreated().getTime() }); }
+  arquivos.sort(function (a, b) { return b.t - a.t; });
+  for (var i = COPIAS_GUARDADAS; i < arquivos.length; i++) arquivos[i].f.setTrashed(true);
+}
+
+function instalarBackupSemanal() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'backupSemanal') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('backupSemanal').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(3).create();
+  backupSemanal();   // já faz a primeira cópia agora
+}

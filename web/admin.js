@@ -55,6 +55,15 @@
           ${st.itens.length ? `<div class="tabela-wrap"><table><thead><tr><th>Quando</th><th>Guia</th><th>O que</th><th>Situação</th><th></th></tr></thead><tbody>${st.itens.map((i) => { const [t, c] = ST_SYNC[i.status];
             return `<tr class="${i.status === 'erro' ? 'linha-er' : ''}"><td>${fmtDH(i.atualizado_em)}</td><td>${i.remessa_id ? `Remessa ${i.remessa_id}<br><small>${esc(i.destinatario || '')}</small>` : esc(i.guide_number || '(excluída)')}</td><td>${esc(TIPO_SYNC[i.tipo])}</td><td>${pill(t, c)}${i.erro ? `<br><small>${esc(i.erro)}</small>` : ''}</td>
             <td>${i.status === 'erro' ? `<button class="btn mini sec" data-rp="${i.id}">Reprocessar</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="vazio"><span data-ico="nuvem"></span><p>Nenhum envio ainda. Envie guias para ver a sincronização aqui.</p></div>'}</div>`;
+        el.insertAdjacentHTML('beforeend', `<div class="card"><h2 data-ico="escudo">Proteção dos dados</h2><p class="dica" id="sy-bk">Carregando…</p>
+          <div class="linha"><button class="btn sec fixo" id="sy-integ" data-ico="escudo">Conferir integridade dos dados</button></div><p class="msg" id="sy-integ-res" hidden></p></div>`);
+        rpc('saude_sistema').then((h) => { $('#sy-bk').textContent = h.ultimo_backup ? `Último backup do banco: ${fmtDH(h.ultimo_backup)}.${h.ultima_restauracao ? ` Último teste de restauração: ${fmtDH(h.ultima_restauracao)}.` : ' Teste de restauração ainda não registrado.'}` : 'Nenhum backup registrado ainda. Configure os segredos do backup no GitHub.'; if (window.CG.atualizarSaude) window.CG.atualizarSaude(); }).catch(() => { $('#sy-bk').textContent = ''; });
+        $('#sy-integ').onclick = async (ev) => {
+          const b = ev.currentTarget, r = $('#sy-integ-res'); b.disabled = true; r.hidden = true;
+          try { const x = await rpc('verificar_integridade'); r.className = `msg ${x.ok ? 'ok' : 'er'}`; r.textContent = x.ok ? `Tudo certo: ${x.guias} guia(s), ${x.movimentacoes} movimentação(ões) e ${x.auditoria.registros} registro(s) de auditoria conferidos, sem nenhuma alteração indevida.` : `ATENÇÃO: foram encontradas alterações indevidas (${x.cadeias_quebradas} guia(s) com histórico alterado${x.auditoria.ok ? '' : ' e auditoria inconsistente'}). Restaure o backup e procure o suporte.`; r.hidden = false; }
+          catch (e) { toast(e.message, true); }
+          b.disabled = false;
+        };
         const rodar = async (b, f) => { b.disabled = true; try { await f(); } catch (e) { toast(e.message, true); } await carregar(); };
         $('#sy-agora').onclick = (ev) => rodar(ev.currentTarget, async () => { const r = await window.CG.sincronizar(); toast(r.texto, !r.ok); });
         const rp = $('#sy-reproc'); if (rp) rp.onclick = (ev) => rodar(ev.currentTarget, async () => { await acao('sync_reprocessar', {}); const r = await window.CG.sincronizar(); toast(r.texto, !r.ok); });
